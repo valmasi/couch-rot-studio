@@ -73,3 +73,42 @@ def harvest_live_topics(limit: int = 12) -> List[Dict[str, str]]:
     )
     random.shuffle(mix)
     return mix[:limit]
+
+
+FALLBACK_GIG_TRENDS: List[Dict[str, str]] = [
+    {"topic": "Viral TikTok 4 AM ice-bath millionaire morning routine challenge while broke", "source": "viral_challenge"},
+    {"topic": "Celebrity apology videos with grey hoodies, fake tears, and an acoustic ukulele", "source": "celebrity_roast"},
+    {"topic": "Tech billionaires launching wearable AI pins that hallucinate and overheat", "source": "tech_news"},
+    {"topic": "A-list celebrities taking 9-minute private jet flights right after climate speeches", "source": "celebrity_news"},
+    {"topic": "Viral TikTok Girl Math & Crypto Bro Math justifying $19 smoothies on -$4 balance", "source": "viral_trend"},
+    {"topic": "Influencer boxing matches and podcast bros selling sketchy beef-liver supplements", "source": "internet_drama"},
+]
+
+
+def harvest_band_gig_trends(limit: int = 9) -> List[Dict[str, str]]:
+    """Harvest fresh daily/weekly news, celebrity drama, viral challenges & hot trends for musical roast gigs."""
+    trends: List[Dict[str, str]] = []
+    headers = {"User-Agent": "CouchRotStudio/1.0 (MusicalTrendHarvester)"}
+
+    rss_feeds = [
+        ("https://trends.google.com/trending/rss?geo=US", "google_trends_us"),
+        ("https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-US&gl=US&ceid=US:en", "entertainment_news"),
+        ("https://news.google.com/rss/search?q=viral+trend+OR+TikTok+challenge+OR+celebrity+drama&hl=en-US&gl=US&ceid=US:en", "viral_search"),
+    ]
+    for url, src in rss_feeds:
+        try:
+            r = httpx.get(url, headers=headers, timeout=4.5)
+            if r.status_code == 200:
+                root = ET.fromstring(r.text)
+                for item in root.findall(".//item")[:5]:
+                    title = (item.findtext("title") or "").split(" - ")[0].strip()
+                    if 10 <= len(title) <= 130:
+                        trends.append({"topic": title, "source": src})
+        except Exception:
+            continue
+
+    random.shuffle(trends)
+    fallback_sample = random.sample(FALLBACK_GIG_TRENDS, min(len(FALLBACK_GIG_TRENDS), 4))
+    combined = trends[: max(3, limit - 3)] + fallback_sample
+    random.shuffle(combined)
+    return combined[:limit] if combined else list(FALLBACK_GIG_TRENDS)[:limit]

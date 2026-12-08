@@ -24,6 +24,8 @@ def _load_candidate(candidate_id: int) -> Dict[str, Any]:
             "slot_id": row["slot_id"],
             "candidate_index": row["candidate_index"],
             "title": row["title"],
+            "episode_type": row["episode_type"] or "couch",
+            "gig_style": row["gig_style"],
             "genre": row["genre"],
             "flavor": row["flavor"],
             "hook_style": row["hook_style"],
@@ -225,6 +227,8 @@ def run_slot_pipeline(
     render_winner: bool = True,
     auto_publish: Optional[bool] = None,
     auto_post_tiktok: Optional[bool] = None,
+    episode_type: str = "couch",
+    gig_style: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Full autonomous pipeline for one 2-hour slot: 3 candidates -> Judge -> Render Final MP4 -> Auto-Post TikTok & YouTube."""
     init_db()
@@ -232,6 +236,8 @@ def run_slot_pipeline(
         slot_key=slot_key,
         scheduled_for=scheduled_for,
         custom_topic=custom_topic,
+        episode_type=episode_type,
+        gig_style=gig_style,
     )
     winner_id = tournament["winner_candidate_id"]
     rendered = None

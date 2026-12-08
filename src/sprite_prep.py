@@ -18,6 +18,9 @@ DEFAULT_MOUTH_ANCHORS: Dict[str, Tuple[float, float]] = {
     "JAX": (0.64, 0.495),
     "MILO": (0.63, 0.51),
     "ZOE": (0.33, 0.51),
+    "JAX_BAND": (0.468, 0.256),
+    "MILO_BAND": (0.432, 0.296),
+    "ZOE_BAND": (0.502, 0.312),
 }
 
 
@@ -134,34 +137,43 @@ def prepare_all_sprites(force: bool = False) -> Dict[str, dict]:
     if meta_path.exists() and not force:
         return json.loads(meta_path.read_text(encoding="utf-8"))
 
-    # 1. Studio background 1080x1920
-    bg_raw = RAW_ASSETS_DIR / "studio_bg.jpg"
-    bg_out = SPRITES_DIR / "studio_bg.png"
-    if bg_raw.exists():
-        bg = Image.open(bg_raw).convert("RGB")
-        # Cover-crop to 1080x1920
-        target_w, target_h = 1080, 1920
-        scale = max(target_w / bg.width, target_h / bg.height)
-        nw, nh = int(bg.width * scale), int(bg.height * scale)
-        bg = bg.resize((nw, nh), Image.Resampling.LANCZOS)
-        left = (nw - target_w) // 2
-        top = (nh - target_h) // 2
-        bg = bg.crop((left, top, left + target_w, top + target_h))
-        bg.save(bg_out)
-    else:
-        # Procedural dark moody fallback background
-        bg = Image.new("RGB", (1080, 1920), (16, 18, 28))
-        draw = ImageDraw.Draw(bg)
-        draw.rectangle([0, 920, 1080, 1520], fill=(42, 24, 48))
-        bg.save(bg_out)
+    # 1. Studio & 3 Unique Band Gig Stage Backgrounds (1080x1920)
+    bg_specs = [
+        ("studio_bg.jpg", "studio_bg.png", (42, 24, 48)),
+        ("gig_punk_bg.jpg", "gig_punk_bg.png", (58, 22, 24)),
+        ("gig_synth_bg.jpg", "gig_synth_bg.png", (20, 26, 58)),
+        ("gig_rooftop_bg.jpg", "gig_rooftop_bg.png", (38, 28, 52)),
+    ]
+    for raw_bg_name, out_bg_name, fb_col in bg_specs:
+        bg_raw = RAW_ASSETS_DIR / raw_bg_name
+        bg_out = SPRITES_DIR / out_bg_name
+        if bg_raw.exists():
+            bg = Image.open(bg_raw).convert("RGB")
+            target_w, target_h = 1080, 1920
+            scale = max(target_w / bg.width, target_h / bg.height)
+            nw, nh = int(bg.width * scale), int(bg.height * scale)
+            bg = bg.resize((nw, nh), Image.Resampling.LANCZOS)
+            left = (nw - target_w) // 2
+            top = (nh - target_h) // 2
+            bg = bg.crop((left, top, left + target_w, top + target_h))
+            bg.save(bg_out)
+        elif not bg_out.exists():
+            bg = Image.new("RGB", (1080, 1920), (16, 18, 28))
+            draw = ImageDraw.Draw(bg)
+            draw.rectangle([0, 920, 1080, 1520], fill=fb_col)
+            bg.save(bg_out)
 
-    # 2. Characters
+    # 2. Characters (Couch Busts + Rockstar Band Instrument Sprites)
     rig_meta: Dict[str, dict] = {}
-    for char_key, raw_name, out_name in [
-        ("JAX", "jax.jpg", "jax.png"),
-        ("MILO", "milo.jpg", "milo.png"),
-        ("ZOE", "zoe.jpg", "zoe.png"),
-    ]:
+    sprite_jobs = [
+        ("JAX", "jax.jpg", "jax.png", 520, 1.0),
+        ("MILO", "milo.jpg", "milo.png", 520, 1.0),
+        ("ZOE", "zoe.jpg", "zoe.png", 520, 1.0),
+        ("JAX_BAND", "jax_band.jpg", "jax_band.png", 560, 0.54),
+        ("MILO_BAND", "milo_band.jpg", "milo_band.png", 560, 0.56),
+        ("ZOE_BAND", "zoe_band.jpg", "zoe_band.png", 560, 0.56),
+    ]
+    for char_key, raw_name, out_name, target_h, mouth_scale in sprite_jobs:
         raw_path = RAW_ASSETS_DIR / raw_name
         out_path = SPRITES_DIR / out_name
         mouth_frac = DEFAULT_MOUTH_ANCHORS[char_key]
@@ -169,8 +181,6 @@ def prepare_all_sprites(force: bool = False) -> Dict[str, dict]:
         if raw_path.exists():
             src = Image.open(raw_path)
             keyed = chroma_key_green(src)
-            # Normalize height to 520px while preserving aspect ratio
-            target_h = 520
             scale = target_h / max(1, keyed.height)
             keyed = keyed.resize((int(keyed.width * scale), target_h), Image.Resampling.LANCZOS)
             keyed = _apply_soft_bust_bottom(keyed)
@@ -181,22 +191,26 @@ def prepare_all_sprites(force: bool = False) -> Dict[str, dict]:
                 "width": keyed.width,
                 "height": keyed.height,
                 "mouth_frac": list(mouth_frac),
+                "mouth_scale": mouth_scale,
                 "skin_rgb": list(skin_rgb),
             }
         else:
-            # Fallback simple vector avatar if raw image missing
-            fallback = Image.new("RGBA", (420, 520), (0, 0, 0, 0))
-            d = ImageDraw.Draw(fallback)
-            d.ellipse([80, 40, 340, 310], fill=(230, 185, 150, 255), outline=(10, 10, 10, 255), width=8)
-            d.rounded_rectangle([40, 300, 380, 510], radius=50, fill=(45, 50, 75, 255), outline=(10, 10, 10, 255), width=8)
-            fallback.save(out_path)
-            rig_meta[char_key] = {
-                "sprite_path": str(out_path),
-                "width": 420,
-                "height": 520,
-                "mouth_frac": [0.5, 0.45],
-                "skin_rgb": [230, 185, 150],
-            }
+            base_k = char_key.replace("_BAND", "")
+            if base_k in rig_meta:
+                rig_meta[char_key] = dict(rig_meta[base_k])
+            else:
+                fallback = Image.new("RGBA", (420, target_h), (0, 0, 0, 0))
+                d = ImageDraw.Draw(fallback)
+                d.ellipse([80, 40, 340, 310], fill=(230, 185, 150, 255), outline=(10, 10, 10, 255), width=8)
+                fallback.save(out_path)
+                rig_meta[char_key] = {
+                    "sprite_path": str(out_path),
+                    "width": 420,
+                    "height": target_h,
+                    "mouth_frac": [0.5, 0.45],
+                    "mouth_scale": mouth_scale,
+                    "skin_rgb": [230, 185, 150],
+                }
 
     meta_path.write_text(json.dumps(rig_meta, indent=2), encoding="utf-8")
     return rig_meta

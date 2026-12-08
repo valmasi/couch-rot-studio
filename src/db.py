@@ -173,9 +173,21 @@ def init_db() -> None:
             ("tiktok_url", "TEXT"),
             ("tiktok_error", "TEXT"),
             ("tiktok_caption", "TEXT"),
+            ("episode_type", "TEXT DEFAULT 'couch'"),
+            ("gig_style", "TEXT"),
         ]:
             if col_name not in existing_slot_cols:
                 conn.execute(f"ALTER TABLE slots ADD COLUMN {col_name} {col_def}")
+
+        existing_cand_cols = {
+            r["name"] for r in conn.execute("PRAGMA table_info(candidates)").fetchall()
+        }
+        for col_name, col_def in [
+            ("episode_type", "TEXT DEFAULT 'couch'"),
+            ("gig_style", "TEXT"),
+        ]:
+            if col_name not in existing_cand_cols:
+                conn.execute(f"ALTER TABLE candidates ADD COLUMN {col_name} {col_def}")
 
         # Seed bandit arms if missing
         now = utc_now()

@@ -30,6 +30,8 @@ def main() -> None:
 
     gen_p = sub.add_parser("generate", help="Run a 3-candidate comedy tournament, render winner, and auto-post to TikTok")
     gen_p.add_argument("--topic", type=str, default=None, help="Optional custom topic or headline")
+    gen_p.add_argument("--band-gig", action="store_true", help="Generate a Musical Band Gig Roast Song episode")
+    gen_p.add_argument("--gig-style", type=str, default=None, choices=["punk_garage", "synth_club", "rooftop_cypher"], help="Concert stage & music style")
     gen_p.add_argument("--no-render", action="store_true", help="Only generate & judge scripts without rendering MP4")
     gen_p.add_argument("--no-tiktok", action="store_true", help="Skip automatic TikTok posting for this run")
 
@@ -52,11 +54,14 @@ def main() -> None:
     elif args.cmd == "post-tiktok":
         print(json.dumps(publish_slot_to_tiktok(args.slot), indent=2))
     elif args.cmd == "generate":
+        ep_type = "band_gig" if (args.band_gig or args.gig_style) else "couch"
         res = run_slot_pipeline(
             custom_topic=args.topic,
             render_winner=not args.no_render,
             auto_publish=False,
             auto_post_tiktok=False if args.no_tiktok else None,
+            episode_type=ep_type,
+            gig_style=args.gig_style,
         )
         winner = res.get("rendered_winner") or {}
         print(

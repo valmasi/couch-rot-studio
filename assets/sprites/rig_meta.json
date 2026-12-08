@@ -7,6 +7,7 @@
       0.64,
       0.495
     ],
+    "mouth_scale": 1.0,
     "skin_rgb": [
       217,
       154,
@@ -21,6 +22,7 @@
       0.63,
       0.51
     ],
+    "mouth_scale": 1.0,
     "skin_rgb": [
       248,
       199,
@@ -35,10 +37,56 @@
       0.33,
       0.51
     ],
+    "mouth_scale": 1.0,
     "skin_rgb": [
       244,
       195,
       163
+    ]
+  },
+  "JAX_BAND": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\jax_band.png",
+    "width": 474,
+    "height": 560,
+    "mouth_frac": [
+      0.468,
+      0.256
+    ],
+    "mouth_scale": 0.54,
+    "skin_rgb": [
+      247,
+      193,
+      154
+    ]
+  },
+  "MILO_BAND": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\milo_band.png",
+    "width": 419,
+    "height": 560,
+    "mouth_frac": [
+      0.432,
+      0.296
+    ],
+    "mouth_scale": 0.56,
+    "skin_rgb": [
+      248,
+      197,
+      159
+    ]
+  },
+  "ZOE_BAND": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\zoe_band.png",
+    "width": 376,
+    "height": 560,
+    "mouth_frac": [
+      0.502,
+      0.312
+    ],
+    "mouth_scale": 0.56,
+    "skin_rgb": [
+      246,
+      204,
+      166
     ]
   }
 }

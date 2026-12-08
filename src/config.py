@@ -81,6 +81,14 @@ class Settings:
         self.schedule_slots = [s.strip() for s in raw_slots.split(",") if s.strip()]
 
 
+# 3 out of the 10 daily slots are full Musical Band Gig Episodes (each on its own unique concert set!)
+DAILY_BAND_GIG_SLOTS: Dict[str, str] = {
+    "10:00": "punk_garage",     # Gig #1: Jax's Pop-Punk Basement Rock Set
+    "16:00": "synth_club",      # Gig #2: Milo's 80s Cyber-Synth Laser Club Set
+    "22:00": "rooftop_cypher",  # Gig #3: Zoe's Late-Night Rooftop Funk-Rap Set
+}
+
+
 SETTINGS = Settings()
 
 

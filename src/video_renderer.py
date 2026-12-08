@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from .config import CAST, OUTPUT_DIR, SPRITES_DIR
+from .music_engine import GIG_SETS, build_band_gig_audio_track
 from .sprite_prep import prepare_all_sprites
 from .tts_engine import build_audio_track
 
@@ -61,39 +62,44 @@ def _draw_cartoon_mouth(
     skin_rgb: Tuple[int, int, int],
     openness: float,
     emotion: str,
+    mouth_scale: float = 1.0,
 ) -> Image.Image:
-    """Paint a native cel-shaded talking mouth synced to real audio RMS amplitude."""
+    """Paint a native cel-shaded talking/singing mouth synced to real audio RMS amplitude."""
     if openness < 0.08:
         return sprite
     out = sprite.copy()
     d = ImageDraw.Draw(out)
     mx, my = mouth_px
+    rx = max(14, int(42 * mouth_scale))
+    ry = max(8, int(19 * mouth_scale))
     # Mask static closed mouth line underneath cleanly with sampled skin tone
-    d.ellipse([mx - 42, my - 18, mx + 42, my + 20], fill=(*skin_rgb, 255))
+    d.ellipse([mx - rx, my - ry, mx + rx, my + ry + 2], fill=(*skin_rgb, 255))
 
-    mw = int(17 + openness * 14)
-    mh = int(6 + openness * 20)
+    mw = max(7, int((17 + openness * 14) * mouth_scale))
+    mh = max(4, int((6 + openness * 20) * mouth_scale))
     if emotion in {"shocked", "unhinged"}:
         mh = int(mh * 1.25)
     elif emotion == "deadpan":
-        mh = max(5, int(mh * 0.65))
-        mw = int(mw * 0.85)
+        mh = max(4, int(mh * 0.65))
+        mw = max(6, int(mw * 0.85))
 
+    outline_w = max(2, int(4 * mouth_scale))
     # Dark mouth interior + thick black ink outline
-    d.ellipse([mx - mw, my - mh // 2, mx + mw, my + mh], fill=(38, 12, 18, 255), outline=(12, 12, 14, 255), width=4)
+    d.ellipse([mx - mw, my - mh // 2, mx + mw, my + mh], fill=(38, 12, 18, 255), outline=(12, 12, 14, 255), width=outline_w)
 
     # White upper teeth strip when open enough
-    if mh >= 11:
+    if mh >= int(11 * mouth_scale):
+        pad_x = max(2, int(4 * mouth_scale))
         d.chord(
-            [mx - mw + 4, my - mh // 2 + 2, mx + mw - 4, my + mh // 3 + 4],
+            [mx - mw + pad_x, my - mh // 2 + 1, mx + mw - pad_x, my + mh // 3 + 3],
             start=180,
             end=360,
             fill=(250, 248, 245, 255),
         )
     # Pink tongue hint on wide syllables
-    if mh >= 16:
+    if mh >= int(15 * mouth_scale):
         d.ellipse(
-            [mx - mw // 2, my + mh // 3, mx + mw // 2, my + mh - 3],
+            [mx - mw // 2, my + mh // 3, mx + mw // 2, my + mh - 2],
             fill=(215, 92, 112, 255),
         )
     return out
@@ -211,8 +217,15 @@ def _draw_kinetic_subtitles(
         return
 
     spk = active_line["speaker"]
-    char_info = CAST.get(spk, CAST["JAX"])
-    accent = char_info["color_rgb"]
+    if spk == "ALL":
+        accent = (250, 204, 21)  # Bright gold anthem chorus color!
+        pill_label = "♫ ALL THREE ♫"
+        pill_w = 248
+    else:
+        char_info = CAST.get(spk, CAST["JAX"])
+        accent = char_info["color_rgb"]
+        pill_label = f"♫ {spk}" if active_line.get("section") else spk
+        pill_w = 198 if active_line.get("section") else 186
 
     # Find currently spoken word index
     cur_idx = 0
@@ -232,7 +245,6 @@ def _draw_kinetic_subtitles(
 
     # Speaker name pill right above subtitles (safe zone: y ~ 1300-1520, well above YT bottom UI!)
     pill_y = 1310
-    pill_w = 186
     pill_h = 48
     d.rounded_rectangle(
         [W // 2 - pill_w // 2, pill_y - pill_h // 2, W // 2 + pill_w // 2, pill_y + pill_h // 2],
@@ -241,7 +253,7 @@ def _draw_kinetic_subtitles(
         outline=(*accent, 255),
         width=4,
     )
-    d.text((W // 2, pill_y), spk, font=font_badge, fill=accent, anchor="mm")
+    d.text((W // 2, pill_y), pill_label, font=font_badge, fill=accent, anchor="mm")
 
     # Measure total width of the 4-word kinetic line (split into 2 rows if wide)
     def render_row(row_words: List[Tuple[int, Dict[str, Any]]], y_center: int) -> None:
@@ -283,6 +295,47 @@ def _draw_kinetic_subtitles(
         render_row(indexed_chunk[mid:], 1485)
 
 
+def _draw_concert_stage_fx(
+    stage: Image.Image,
+    gig_style: str,
+    t_sec: float,
+    beat_val: float,
+    is_chorus: bool,
+    frame_idx: int,
+) -> None:
+    """Dynamic sweeping concert spotlights, laser beams, floating music notes, and live equalizer bars."""
+    cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
+    c1, c2 = cfg["laser_colors"]
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+
+    # Sweeping overhead concert spotlight cones pulsing to the kick drum
+    alpha_base = int((42 if is_chorus else 22) + beat_val * (38 if is_chorus else 20))
+    sway1 = int(math.sin(t_sec * 1.9) * 240)
+    sway2 = int(math.cos(t_sec * 2.3) * 240)
+    d.polygon([(180, 0), (80 + sway1, 1320), (470 + sway1, 1320)], fill=(*c1, alpha_base))
+    d.polygon([(900, 0), (610 + sway2, 1320), (1000 + sway2, 1320)], fill=(*c2, alpha_base))
+    if is_chorus:
+        # Center gold anthem spotlight + crisp diagonal laser beams during 3-part chorus!
+        d.polygon([(540, 0), (310, 1340), (770, 1340)], fill=(255, 220, 100, int(28 + beat_val * 28)))
+        for k in range(4):
+            lx = int((math.sin(t_sec * 3.2 + k * 1.6) * 0.5 + 0.5) * W)
+            col = c1 if k % 2 == 0 else c2
+            d.line([(540 if k < 2 else (120 if k == 2 else 960), 70), (lx, 1280)], fill=(*col, 130), width=5)
+
+    # Live bouncing neon concert equalizer strip across bottom edge (y: 1850..1910)
+    n_bars = 28
+    bw = W // n_bars
+    for bi in range(n_bars):
+        wave_h = 16 + int((0.5 + 0.5 * math.sin(frame_idx * 0.35 + bi * 0.65)) * (58 if is_chorus else 32) * (0.45 + 0.55 * beat_val))
+        bx0 = bi * bw + 4
+        bx1 = bx0 + bw - 8
+        bcol = c1 if bi % 2 == 0 else c2
+        d.rounded_rectangle([bx0, H - 18 - wave_h, bx1, H - 18], radius=4, fill=(*bcol, 175))
+
+    stage.alpha_composite(overlay)
+
+
 def _draw_hud_overlay(
     canvas: Image.Image,
     title: str,
@@ -290,8 +343,10 @@ def _draw_hud_overlay(
     total_dur: float,
     font_brand: ImageFont.FreeTypeFont,
     font_hook: ImageFont.FreeTypeFont,
+    right_badge_text: str = "03:14 AM",
+    right_badge_rgb: Tuple[int, int, int] = (56, 189, 248),
 ) -> None:
-    """Subtle top-left COUCH ROT channel stamp, cold-open hook banner (first 2.2s), and bottom progress bar."""
+    """Subtle top-left COUCH ROT channel stamp, right mode badge, cold-open hook banner, and progress bar."""
     d = ImageDraw.Draw(canvas, "RGBA")
 
     # Channel pill top-left
@@ -299,9 +354,11 @@ def _draw_hud_overlay(
     d.ellipse([60, 89, 80, 109], fill=(255, 59, 92, 255))
     d.text((92, 99), "COUCH ROT", font=font_brand, fill=(255, 255, 255, 245), anchor="lm")
 
-    # 3:00 AM timestamp top-right
-    d.rounded_rectangle([830, 72, 1038, 126], radius=16, fill=(14, 14, 24, 200), outline=(56, 189, 248, 180), width=2)
-    d.text((934, 99), "03:14 AM", font=font_brand, fill=(56, 189, 248, 240), anchor="mm")
+    # Right pill (03:14 AM for couch OR LIVE GIG badge for band songs!)
+    rw = max(210, 42 + len(right_badge_text) * 16)
+    rx0 = 1038 - rw
+    d.rounded_rectangle([rx0, 72, 1038, 126], radius=16, fill=(14, 14, 24, 215), outline=(*right_badge_rgb, 210), width=3)
+    d.text(((rx0 + 1038) // 2, 99), right_badge_text, font=font_brand, fill=(*right_badge_rgb, 245), anchor="mm")
 
     # Opening hook banner (visible 0.0s to 2.4s to grab scrollers immediately)
     if t_sec < 2.4:
@@ -331,16 +388,29 @@ def render_short_video(
     video_mp4 = out_dir / "short.mp4"
     thumb_png = out_dir / "thumbnail.png"
 
+    is_band_gig = candidate.get("episode_type") == "band_gig"
+    gig_style = candidate.get("gig_style") or "punk_garage"
+    gig_cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
+
     lines = candidate["lines"]
-    timeline = build_audio_track(lines, audio_wav, fps=fps)
+    if is_band_gig:
+        timeline = build_band_gig_audio_track(lines, gig_style=gig_style, output_wav=audio_wav, fps=fps)
+    else:
+        timeline = build_audio_track(lines, audio_wav, fps=fps)
+
     total_frames = timeline["total_frames"]
     total_dur = timeline["duration_sec"]
     placed_lines = timeline["lines"]
     sfx_events = timeline["sfx_events"]
     envelopes = timeline["envelopes"]
+    beat_pulse = timeline.get("beat_pulse") or [0.0] * total_frames
 
-    # Load studio background + add bottom gradient scrim for crisp captions
-    bg_base = Image.open(SPRITES_DIR / "studio_bg.png").convert("RGBA")
+    # Load stage or couch background + bottom gradient scrim for crisp captions
+    bg_filename = gig_cfg["bg_file"] if is_band_gig else "studio_bg.png"
+    bg_path = SPRITES_DIR / bg_filename
+    if not bg_path.exists():
+        bg_path = SPRITES_DIR / "studio_bg.png"
+    bg_base = Image.open(bg_path).convert("RGBA")
     scrim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     sd = ImageDraw.Draw(scrim)
     for y in range(1180, H):
@@ -348,23 +418,35 @@ def render_short_video(
         sd.line([(0, y), (W, y)], fill=(8, 8, 14, a))
     bg_base = Image.alpha_composite(bg_base, scrim)
 
-    # Preload cast sprites (normal + slightly dimmed for non-speakers)
+    # Preload cast sprites (rockstar instrument sprites for Band Gigs, couch busts for regular Shorts!)
     sprites_bright: Dict[str, Image.Image] = {}
     sprites_dim: Dict[str, Image.Image] = {}
+    char_rig: Dict[str, dict] = {}
     for k in CAST:
-        sp = Image.open(rig_meta[k]["sprite_path"]).convert("RGBA")
+        meta_key = f"{k}_BAND" if (is_band_gig and f"{k}_BAND" in rig_meta) else k
+        char_rig[k] = rig_meta[meta_key]
+        sp = Image.open(rig_meta[meta_key]["sprite_path"]).convert("RGBA")
         sprites_bright[k] = sp
         rgb = sp.convert("RGB")
-        dim_rgb = ImageEnhance.Brightness(rgb).enhance(0.76)
+        dim_rgb = ImageEnhance.Brightness(rgb).enhance(0.84 if is_band_gig else 0.76)
         r, g, b = dim_rgb.split()
         sprites_dim[k] = Image.merge("RGBA", (r, g, b, sp.split()[3]))
 
-    # Seat anchors directly over the 3 cushions of our Late-Nights couch (y ~ 905px)
-    seat_centers: Dict[str, Tuple[int, int]] = {
-        "JAX": (235, 935),
-        "MILO": (540, 915),
-        "ZOE": (845, 935),
-    }
+    # Stage positions: put the set's frontman center-stage on Band Gigs so each gig feels unique!
+    if is_band_gig:
+        frontman = gig_cfg["frontman"]
+        if frontman == "JAX":
+            seat_centers = {"MILO": (215, 965), "JAX": (540, 955), "ZOE": (865, 965)}
+        elif frontman == "MILO":
+            seat_centers = {"JAX": (215, 965), "MILO": (540, 950), "ZOE": (865, 965)}
+        else:
+            seat_centers = {"JAX": (215, 965), "ZOE": (540, 950), "MILO": (865, 965)}
+    else:
+        seat_centers = {
+            "JAX": (235, 935),
+            "MILO": (540, 915),
+            "ZOE": (845, 935),
+        }
 
     # Fonts
     font_sub = _load_font(62, bold=True)
@@ -435,15 +517,23 @@ def render_short_video(
 
             active_spk = active_line["speaker"] if active_line else None
             active_emo = active_line["emotion"] if active_line else "neutral"
+            is_all_chorus = is_band_gig and (active_spk == "ALL" or (active_line and active_line.get("section") == "chorus"))
+            beat_val = beat_pulse[f] if f < len(beat_pulse) else 0.0
 
-            # Camera target: punch-in on odd lines or dramatic emotions, wide 3-shot on even lines
-            if active_line and (active_line["index"] % 2 == 1 or active_emo in {"angry", "shocked", "unhinged"}):
-                tx, ty = seat_centers[active_spk]  # type: ignore[index]
-                target_zoom = 1.24 if active_emo in {"angry", "unhinged"} else 1.16
+            # Camera target: wide stadium shot with kick-drum zoom pump during ALL choruses; punch-in on soloists!
+            if is_all_chorus:
+                target_zoom = 1.03 + beat_val * 0.045
+                target_fx = W / 2.0
+                target_fy = H / 2.0
+            elif active_line and active_spk in seat_centers and (
+                is_band_gig or active_line["index"] % 2 == 1 or active_emo in {"angry", "shocked", "unhinged"}
+            ):
+                tx, ty = seat_centers[active_spk]
+                target_zoom = (1.19 + beat_val * 0.03) if is_band_gig else (1.24 if active_emo in {"angry", "unhinged"} else 1.16)
                 target_fx = tx * 0.65 + (W / 2.0) * 0.35
                 target_fy = ty * 0.55 + (H / 2.0) * 0.45
             else:
-                target_zoom = 1.02 + 0.015 * math.sin(t_sec * 0.8)
+                target_zoom = 1.02 + 0.015 * math.sin(t_sec * 0.8) + (beat_val * 0.025 if is_band_gig else 0.0)
                 target_fx = W / 2.0
                 target_fy = H / 2.0
 
@@ -465,51 +555,85 @@ def render_short_video(
                     if ev["sfx"] == "boom" and dt < 0.10:
                         flash_alpha = max(flash_alpha, int(75 * (1.0 - dt / 0.10)))
 
-            # Build world stage (background + 3 animated cast members)
+            # Build world stage (background + concert lights + 3 animated cast members)
             stage = bg_base.copy()
+            if is_band_gig:
+                _draw_concert_stage_fx(stage, gig_style, t_sec, beat_val, is_all_chorus, f)
 
-            # Draw non-speakers first, then active speaker on top so they visually pop forward
-            draw_order = [k for k in ("JAX", "MILO", "ZOE") if k != active_spk]
-            if active_spk:
-                draw_order.append(active_spk)
+            # Draw side bandmates first, then center/active singer on top so instruments & vocals layer cleanly
+            if active_spk == "ALL":
+                center_k = gig_cfg["frontman"] if is_band_gig else "MILO"
+                draw_order = [k for k in ("JAX", "MILO", "ZOE") if k != center_k] + [center_k]
+            else:
+                draw_order = [k for k in ("JAX", "MILO", "ZOE") if k != active_spk]
+                if active_spk in CAST:
+                    draw_order.append(active_spk)
 
             for spk in draw_order:
-                is_speaking = spk == active_spk
+                is_speaking = (active_spk == "ALL") or (spk == active_spk)
                 amp = envelopes[spk][f] if f < len(envelopes[spk]) else 0.0
                 base_sp = sprites_bright[spk] if is_speaking else sprites_dim[spk]
-                meta = rig_meta[spk]
+                meta = char_rig[spk]
+                m_scale = float(meta.get("mouth_scale", 1.0))
 
-                # Animated open mouth when talking
+                # Animated open mouth when talking or singing (all 3 sing together on ALL chorus!)
                 if amp > 0.07:
                     mx = int(base_sp.width * meta["mouth_frac"][0])
                     my = int(base_sp.height * meta["mouth_frac"][1])
                     emo_for_spk = active_emo if is_speaking else "neutral"
-                    sp = _draw_cartoon_mouth(base_sp, (mx, my), tuple(meta["skin_rgb"]), amp, emo_for_spk)
+                    sp = _draw_cartoon_mouth(
+                        base_sp, (mx, my), tuple(meta["skin_rgb"]), amp, emo_for_spk, mouth_scale=m_scale
+                    )
                 else:
                     sp = base_sp
 
-                # Bounce + squash/stretch when talking, subtle breathing when idle
-                base_scale = 0.84 if not is_speaking else (0.94 + amp * 0.055)
-                stretch_y = 1.0 + (amp * 0.045 if is_speaking else 0.01 * math.sin(t_sec * 2.3 + hash(spk) % 5))
+                # Bounce + beat-locked rockstar headbang/groove on Band Gigs!
+                if is_band_gig:
+                    base_scale = (0.93 + amp * 0.05 + beat_val * 0.025) if is_speaking else (0.86 + beat_val * 0.02)
+                    stretch_y = 1.0 + amp * 0.035 + beat_val * 0.022
+                else:
+                    base_scale = 0.84 if not is_speaking else (0.94 + amp * 0.055)
+                    stretch_y = 1.0 + (amp * 0.045 if is_speaking else 0.01 * math.sin(t_sec * 2.3 + hash(spk) % 5))
                 stretch_x = 1.0 / (stretch_y ** 0.45)
 
                 sw = max(10, int(sp.width * base_scale * stretch_x))
                 sh = max(10, int(sp.height * base_scale * stretch_y))
                 sp_resized = sp.resize((sw, sh), Image.Resampling.BILINEAR)
 
-                # Slight animated tilt when speaking energetically
-                if is_speaking and amp > 0.15:
+                # Energetic instrument rock sway on Band Gigs + speaking tilt
+                if is_band_gig:
+                    rock_sway = math.sin(t_sec * (gig_cfg["bpm"] / 60.0) * math.pi + hash(spk) % 3) * (3.4 if is_all_chorus else 2.1)
+                    sp_resized = sp_resized.rotate(rock_sway, resample=Image.Resampling.BILINEAR, expand=True)
+                elif is_speaking and amp > 0.15:
                     tilt = math.sin(f * 0.55) * (3.2 if active_emo in {"unhinged", "angry"} else 1.8) * amp
                     sp_resized = sp_resized.rotate(tilt, resample=Image.Resampling.BILINEAR, expand=True)
 
                 cx, cy = seat_centers[spk]
-                bob_y = int(-amp * 24) if is_speaking else int(math.sin(t_sec * 2.1 + cx) * 4)
+                if is_band_gig:
+                    bob_y = int(-amp * 20 - beat_val * 18) if is_speaking else int(-beat_val * 13)
+                else:
+                    bob_y = int(-amp * 24) if is_speaking else int(math.sin(t_sec * 2.1 + cx) * 4)
                 px = cx - sp_resized.width // 2
                 py = cy - sp_resized.height // 2 + bob_y
 
                 stage.alpha_composite(sp_resized, dest=(px, py))
 
-                if is_speaking and active_emo in {"angry", "shocked", "laughing", "unhinged"}:
+                # Floating musical notes above active singers during Band Gigs!
+                if is_band_gig and is_speaking and amp > 0.12:
+                    nd = ImageDraw.Draw(stage, "RGBA")
+                    note_f = _load_font(42, bold=True)
+                    note_dy = (f * 4 + cx) % 44
+                    note_txt = "♫" if (f // 8 + cx) % 2 == 0 else "♪"
+                    _draw_outlined_text(
+                        nd,
+                        (cx + int(math.sin(f * 0.25 + cx) * 45), py + 28 - note_dy),
+                        note_txt,
+                        note_f,
+                        CAST[spk]["color_rgb"],
+                        stroke=4,
+                    )
+
+                if is_speaking and not is_band_gig and active_emo in {"angry", "shocked", "laughing", "unhinged"}:
                     _draw_emotion_fx(
                         stage,
                         (px, py, px + sp_resized.width, py + sp_resized.height),
@@ -534,11 +658,12 @@ def render_short_video(
 
             # Cutaway visual gag card (rendered cleanly in screen space above camera zoom)
             if active_line and active_line.get("cutaway"):
+                card_rgb = (250, 204, 21) if active_line["speaker"] == "ALL" else CAST.get(active_line["speaker"], CAST["JAX"])["color_rgb"]
                 _draw_cutaway_card(
                     frame,
                     active_line["cutaway"],
                     t_sec - active_line["start"],
-                    CAST[active_line["speaker"]]["color_rgb"],
+                    card_rgb,
                     font_cutaway,
                 )
 
@@ -546,7 +671,11 @@ def render_short_video(
             _draw_kinetic_subtitles(frame, active_line, t_sec, font_sub, font_sub_pop, font_badge)
 
             # Top channel HUD & cold-open hook title
-            _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook)
+            if is_band_gig:
+                gig_tag = {"punk_garage": "♫ PUNK GIG", "synth_club": "♫ SYNTH GIG", "rooftop_cypher": "♫ ROOFTOP GIG"}.get(gig_style, "♫ LIVE GIG")
+                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook, gig_tag, gig_cfg["stage_tint"])
+            else:
+                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook)
 
             rgb_frame = frame.convert("RGB")
             if not saved_thumb and f == thumb_frame_idx:

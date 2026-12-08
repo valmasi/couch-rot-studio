@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from .config import SETTINGS
+from .config import DAILY_BAND_GIG_SLOTS, SETTINGS
 from .db import init_db
 from .optimizer_agent import run_evolution_cycle, sync_live_youtube_analytics
 from .pipeline import retry_failed_tiktok_posts, run_slot_pipeline
@@ -20,14 +20,18 @@ log = logging.getLogger("couch_rot.scheduler")
 
 def _job_run_slot(slot_label: str) -> None:
     now = datetime.now(timezone.utc)
-    slot_key = f"auto_{now.strftime('%Y%m%d')}_{slot_label.replace(':', '')}"
+    gig_style = DAILY_BAND_GIG_SLOTS.get(slot_label)
+    ep_type = "band_gig" if gig_style else "couch"
+    slot_key = f"auto_{now.strftime('%Y%m%d')}_{slot_label.replace(':', '')}_{ep_type}"
     publish_at = (now + timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z")
-    log.info("Starting 3-candidate comedy tournament for slot %s...", slot_key)
+    log.info("Starting 3-candidate %s tournament for slot %s (gig=%s)...", ep_type, slot_key, gig_style or "none")
     try:
         res = run_slot_pipeline(
             slot_key=slot_key,
             scheduled_for=publish_at,
             render_winner=True,
+            episode_type=ep_type,
+            gig_style=gig_style,
         )
         winner = res.get("rendered_winner") or {}
         tt = res.get("tiktok_result") or {}

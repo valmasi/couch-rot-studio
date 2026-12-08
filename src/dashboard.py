@@ -12,9 +12,10 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import CAST, COMEDY_FLAVORS, GENRES, OUTPUT_DIR, SETTINGS, SPRITES_DIR, WEB_DIR
+from .config import CAST, COMEDY_FLAVORS, DAILY_BAND_GIG_SLOTS, GENRES, OUTPUT_DIR, SETTINGS, SPRITES_DIR, WEB_DIR
 from .db import get_conn, get_cost_summary, get_runtime_setting, init_db, set_runtime_setting
 from .llm_router import ROUTER
+from .music_engine import GIG_SETS
 from .optimizer_agent import (
     get_optimizer_snapshot,
     run_evolution_cycle,
@@ -46,6 +47,8 @@ _scheduler = None
 class GenerateRequest(BaseModel):
     custom_topic: Optional[str] = None
     render_winner: bool = True
+    episode_type: str = "couch"
+    gig_style: Optional[str] = None
 
 
 class SettingsUpdate(BaseModel):
@@ -103,6 +106,7 @@ def api_overview() -> Dict[str, Any]:
             "tagline": SETTINGS.channel_tagline,
             "audience": SETTINGS.target_audience,
             "schedule_slots": SETTINGS.schedule_slots,
+            "daily_band_gig_slots": DAILY_BAND_GIG_SLOTS,
             "timezone": SETTINGS.timezone,
             "publish_mode": get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging",
         },
@@ -119,6 +123,7 @@ def api_overview() -> Dict[str, Any]:
         "cast": {k: {"name": v["name"], "archetype": v["archetype"], "color": v["color_hex"], "sprite": f"/media/sprites/{v['sprite_file']}"} for k, v in CAST.items()},
         "flavors": COMEDY_FLAVORS,
         "genres": GENRES,
+        "gig_sets": {k: {"label": v["label"], "bpm": v["bpm"], "frontman": v["frontman"]} for k, v in GIG_SETS.items()},
     }
 
 
@@ -146,6 +151,8 @@ def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
                         "id": c["id"],
                         "candidate_index": c["candidate_index"],
                         "title": c["title"],
+                        "episode_type": c["episode_type"] or "couch",
+                        "gig_style": c["gig_style"],
                         "genre": c["genre"],
                         "flavor": c["flavor"],
                         "hook_style": c["hook_style"],
@@ -170,6 +177,8 @@ def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
                     "slot_key": s["slot_key"],
                     "scheduled_for": s["scheduled_for"],
                     "status": s["status"],
+                    "episode_type": s["episode_type"] or "couch",
+                    "gig_style": s["gig_style"],
                     "trend_topic": s["trend_topic"],
                     "winner_candidate_id": s["winner_candidate_id"],
                     "youtube_video_id": s["youtube_video_id"],
@@ -192,6 +201,8 @@ def api_generate_slot(req: GenerateRequest) -> Dict[str, Any]:
         custom_topic=req.custom_topic.strip() if req.custom_topic else None,
         render_winner=req.render_winner,
         auto_publish=False,
+        episode_type=req.episode_type or "couch",
+        gig_style=req.gig_style,
     )
     winner = res.get("rendered_winner") or {}
     tt = res.get("tiktok_result") or {}

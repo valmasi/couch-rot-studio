@@ -20,8 +20,9 @@ from .config import (
 )
 from .db import get_active_genome, get_conn, init_db, utc_now
 from .llm_router import ROUTER
-from .seed_scripts import SEED_SCRIPTS
-from .trend_harvester import harvest_live_topics
+from .music_engine import GIG_SETS
+from .seed_scripts import SEED_BAND_SONGS, SEED_SCRIPTS
+from .trend_harvester import harvest_band_gig_trends, harvest_live_topics
 
 
 # =============================================================================
@@ -80,11 +81,13 @@ def select_three_distinct_angles() -> List[Dict[str, str]]:
 # SCRIPT NORMALIZATION & DETERMINISTIC COMEDY/SAFETY SCORING
 # =============================================================================
 def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict[str, Any]:
+    ep_type = str(raw.get("episode_type") or fallback_meta.get("episode_type", "couch"))
+    gig_style = raw.get("gig_style") or fallback_meta.get("gig_style")
     lines_out: List[Dict[str, Any]] = []
     for item in raw.get("lines", []):
         speaker = str(item.get("speaker", "JAX")).upper().strip()
-        if speaker not in CAST:
-            speaker = "JAX"
+        if speaker not in CAST and not (ep_type == "band_gig" and speaker == "ALL"):
+            speaker = "ALL" if (ep_type == "band_gig" and item.get("section") == "chorus") else "JAX"
         text = str(item.get("text", "")).strip()
         if not text:
             continue
@@ -101,6 +104,8 @@ def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict
             "sfx": sfx,
             "interrupt": bool(item.get("interrupt", False)),
         }
+        if ep_type == "band_gig":
+            entry["section"] = str(item.get("section") or ("chorus" if speaker == "ALL" else "verse"))
         cutaway = item.get("cutaway")
         if cutaway and isinstance(cutaway, str) and cutaway.strip():
             entry["cutaway"] = cutaway.strip()[:56]
@@ -122,6 +127,8 @@ def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict
 
     return {
         "title": title,
+        "episode_type": ep_type,
+        "gig_style": gig_style,
         "genre": raw.get("genre", fallback_meta["genre"]),
         "flavor": raw.get("flavor", fallback_meta["flavor"]),
         "hook_style": raw.get("hook_style", fallback_meta["hook_style"]),
@@ -165,9 +172,12 @@ def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, flo
                 hook_score -= 3.5
                 notes.append(f"AI cliché in hook: '{cliche}'")
 
-    # 3. Banter chemistry (all 3 friends participate + snappy turn-taking + interruptions)
-    speakers_present = {l["speaker"] for l in lines}
-    chemistry = 6.2 + (1.2 if len(speakers_present) == 3 else -2.0)
+    # 3. Banter / Band harmony chemistry (all 3 friends participate + chorus unity on band gigs)
+    speakers_present = {l["speaker"] for l in lines if l["speaker"] in CAST}
+    has_all_chorus = any(l["speaker"] == "ALL" for l in lines)
+    chemistry = 6.2 + (1.2 if len(speakers_present) == 3 else (0.8 if has_all_chorus else -1.5))
+    if script.get("episode_type") == "band_gig" and has_all_chorus:
+        chemistry += 0.9
     if 6 <= len(lines) <= 10:
         chemistry += 1.3
     interrupt_count = sum(1 for l in lines if l.get("interrupt"))
@@ -286,18 +296,70 @@ Return ONLY valid JSON matching this exact schema:
 }}"""
 
 
+def _build_band_songwriter_system_prompt(genome: Dict[str, Any], gig_style: str) -> str:
+    gig_cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
+    cast_desc = "\n".join(f"- {k} ({v['archetype']}): {v['personality']}" for k, v in CAST.items())
+    return f"""You are the head musical comedy songwriter (Weird Al meets Lonely Island meets Bo Burnham meets Flight of the Conchords) for "COUCH ROT", a viral 2D-animated dark-comedy YouTube Shorts & TikTok channel for 18-25s.
+
+THIS EPISODE IS A SPECIAL LIVE BAND GIG ON STAGE: "{gig_cfg['label']}" ({gig_cfg['bpm']} BPM, Frontman: {gig_cfg['frontman']}).
+Jax plays electric guitar, Milo plays neon keytar synth, and Zoe rocks the gold lead concert microphone!
+
+THE BAND:
+{cast_desc}
+
+SONGWRITING & COMEDY RULES:
+- Write an EXTREMELY FUNNY, energetic, rhyming roast song mocking today's viral news, celebrity drama, TikTok challenge, or internet trend!
+- Every couplet MUST RHYME cleanly with infectious rhythmic bounce (8 to 14 words per line so it sings tightly over 2 bars at {gig_cfg['bpm']} BPM!).
+- Structure (exactly 8 lines = ~30-36 seconds of pure energetic hook power):
+  * Lines 1-3: Solo `verse` lines (`JAX`, `ZOE`, `MILO` trading brutal rhyming setups)
+  * Lines 4-5: Explosive 3-part `chorus` where ALL THREE SING TOGETHER (`"speaker": "ALL"`, `"section": "chorus"`) — super catchy earworm hook!
+  * Lines 6-7: Solo `verse` lines escalating the roast + sneaking in a savage jab at one of the friends
+  * Line 8: Final knockout `chorus` punchline sung by `"ALL"` (`"section": "chorus"`)!
+- Include 2-3 hilarious `cutaway` stage screen graphic gags (3-6 words).
+- Stay YouTube/TikTok monetizable: punch up at celebrities, trends, billionaires, challenges, and absurdity — zero slurs or self-harm.
+
+Return ONLY valid JSON:
+{{
+  "title": "Catchy song title under 50 chars",
+  "topic": "Specific news/celebrity/challenge being roasted",
+  "lines": [
+    {{"speaker": "JAX|MILO|ZOE|ALL", "section": "verse|chorus", "text": "Rhyming lyric line...", "emotion": "unhinged|laughing|smug|deadpan|angry", "sfx": "none|boom|pop|scratch|rimshot", "cutaway": "OPTIONAL STAGE JUMBOTRON GAG"}}
+  ],
+  "seo": {{
+    "title": "Viral song title <= 65 chars with #shorts #parodysong",
+    "description": "2-sentence description",
+    "tags": ["8-12 targeted music & comedy tags"],
+    "pinned_comment": "Funny comment-bait question"
+  }}
+}}"""
+
+
 def _generate_single_candidate_llm(
     angle: Dict[str, str],
     topic: str,
     genome: Dict[str, Any],
     candidate_num: int,
+    episode_type: str = "couch",
+    gig_style: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     flavor_info = COMEDY_FLAVORS[angle["flavor"]]
     genre_desc = GENRES[angle["genre"]]
     hook_desc = HOOK_STYLES[angle["hook_style"]]
     seo_kw = ", ".join(genome["seo_keywords"][:8])
 
-    user_prompt = f"""Write Candidate #{candidate_num} for our next YouTube Short.
+    if episode_type == "band_gig":
+        g_style = gig_style or "punk_garage"
+        g_info = GIG_SETS.get(g_style, GIG_SETS["punk_garage"])
+        sys_p = _build_band_songwriter_system_prompt(genome, g_style)
+        user_prompt = f"""Write Musical Roast Song Candidate #{candidate_num} for our live gig!
+- Stage & Musical Style: {g_info['label']} ({g_info['bpm']} BPM)
+- Trend / News / Celebrity / Challenge to Roast: "{topic}"
+- Comedy Flavor: {flavor_info['label']} — {flavor_info['description']}
+- Opening Solo Singer: {g_info['frontman']}
+- Remember: Lines 4, 5, and 8 MUST have `"speaker": "ALL"` and `"section": "chorus"` so all 3 bandmates sing the chorus hook together! Make the rhymes razor-sharp and laugh-out-loud funny. Return strict JSON only."""
+    else:
+        sys_p = _build_writer_system_prompt(genome)
+        user_prompt = f"""Write Candidate #{candidate_num} for our next YouTube Short.
 
 ASSIGNED COMEDY BRIEF:
 - Genre: {angle['genre']} — {genre_desc}
@@ -310,27 +372,39 @@ ASSIGNED COMEDY BRIEF:
 Push your comedic boundaries. Make the punchlines sting with real wit and unexpected turns. Return strict JSON only."""
 
     data, backend = ROUTER.generate_json(
-        system_prompt=_build_writer_system_prompt(genome),
+        system_prompt=sys_p,
         user_prompt=user_prompt,
-        operation=f"write_candidate_{candidate_num}",
+        operation=f"write_{episode_type}_cand_{candidate_num}",
         temperature=0.98,
     )
     if isinstance(data, dict) and data.get("lines"):
-        meta = {**angle, "topic": topic}
+        meta = {**angle, "topic": topic, "episode_type": episode_type, "gig_style": gig_style or ""}
         return normalize_script(data, meta), backend
     return None, backend
 
 
-def _pick_seed_candidate(angle: Dict[str, str], used_titles: List[str]) -> Dict[str, Any]:
-    """Select an unused high-craft pilot script matching genre/flavor if offline."""
-    pool = [s for s in SEED_SCRIPTS if s["title"] not in used_titles]
+def _pick_seed_candidate(
+    angle: Dict[str, str],
+    used_titles: List[str],
+    episode_type: str = "couch",
+    gig_style: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Select an unused high-craft pilot script or band song matching genre/gig_style if offline."""
+    bank = SEED_BAND_SONGS if episode_type == "band_gig" else SEED_SCRIPTS
+    pool = [s for s in bank if s["title"] not in used_titles]
     if not pool:
-        pool = list(SEED_SCRIPTS)
+        pool = list(bank)
 
-    # Prefer exact genre or flavor match
+    if episode_type == "band_gig" and gig_style:
+        style_matches = [s for s in pool if s.get("gig_style") == gig_style]
+        chosen = random.choice(style_matches if style_matches else pool)
+        copied = json.loads(json.dumps(chosen))
+        copied["gig_style"] = gig_style
+        copied["episode_type"] = "band_gig"
+        return copied
+
     exact = [s for s in pool if s["genre"] == angle["genre"] or s["flavor"] == angle["flavor"]]
     chosen = random.choice(exact if exact else pool)
-    # Deep copy via json roundtrip
     return json.loads(json.dumps(chosen))
 
 
@@ -400,21 +474,25 @@ def run_comedy_tournament(
     slot_key: Optional[str] = None,
     scheduled_for: Optional[str] = None,
     custom_topic: Optional[str] = None,
+    episode_type: str = "couch",
+    gig_style: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Generate 3 diverse candidates, judge them head-to-head, save all 3 to SQLite, and crown Winner #1."""
+    """Generate 3 diverse candidates (couch banter OR live band roast song), judge head-to-head, and crown Winner #1."""
     init_db()
     now = utc_now()
     slot_key = slot_key or datetime.now(timezone.utc).strftime("slot_%Y%m%d_%H%M%S")
     scheduled_for = scheduled_for or now
+    if episode_type == "band_gig" and not gig_style:
+        gig_style = random.choice(list(GIG_SETS.keys()))
 
     genome = get_active_genome()
-    topics = harvest_live_topics(limit=9)
+    topics = harvest_band_gig_trends(limit=9) if episode_type == "band_gig" else harvest_live_topics(limit=9)
     angles = select_three_distinct_angles()
 
-    # Check recently used titles so offline fallback rotates fresh scripts
+    # Check recently crowned winner titles so offline fallback never repeats a winning script/song back-to-back
     with get_conn() as conn:
         recent_rows = conn.execute(
-            "SELECT title FROM candidates ORDER BY id DESC LIMIT 9"
+            "SELECT title FROM candidates WHERE is_winner = 1 ORDER BY id DESC LIMIT 12"
         ).fetchall()
     used_titles = [r["title"] for r in recent_rows]
 
@@ -425,16 +503,17 @@ def run_comedy_tournament(
         angle = angles[idx]
         topic_seed = custom_topic if (custom_topic and idx == 0) else topics[idx % len(topics)]["topic"]
         if custom_topic and idx > 0:
-            # Give candidates 2 & 3 contrasting twists on the same custom topic!
             twists = [
                 f"{custom_topic} (angle: unhinged hypothetical escalation)",
-                f"{custom_topic} (angle: ruthless friend roast + dark fact)",
+                f"{custom_topic} (angle: ruthless friend roast + dark twist)",
             ]
             topic_seed = twists[idx - 1]
 
-        script, backend = _generate_single_candidate_llm(angle, topic_seed, genome, idx + 1)
+        script, backend = _generate_single_candidate_llm(
+            angle, topic_seed, genome, idx + 1, episode_type=episode_type, gig_style=gig_style
+        )
         if script is None:
-            script = _pick_seed_candidate(angle, used_titles)
+            script = _pick_seed_candidate(angle, used_titles, episode_type=episode_type, gig_style=gig_style)
             used_titles.append(script["title"])
             backend = "local_seed"
         generated.append(script)
@@ -494,10 +573,10 @@ def run_comedy_tournament(
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO slots (slot_key, scheduled_for, status, trend_topic, created_at, updated_at)
-            VALUES (?, ?, 'staged', ?, ?, ?)
+            INSERT INTO slots (slot_key, scheduled_for, status, trend_topic, episode_type, gig_style, created_at, updated_at)
+            VALUES (?, ?, 'staged', ?, ?, ?, ?, ?)
             """,
-            (slot_key, scheduled_for, custom_topic or topics[0]["topic"], now, now),
+            (slot_key, scheduled_for, custom_topic or topics[0]["topic"], episode_type, gig_style, now, now),
         )
         slot_id = cur.lastrowid
 
@@ -509,16 +588,18 @@ def run_comedy_tournament(
             c_cur = conn.execute(
                 """
                 INSERT INTO candidates (
-                    slot_id, candidate_index, title, genre, flavor, hook_style, lead_character,
+                    slot_id, candidate_index, title, episode_type, gig_style, genre, flavor, hook_style, lead_character,
                     topic, script_json, seo_json, scores_json, total_score, judge_roast,
                     is_winner, llm_backend, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     slot_id,
                     item["candidate_index"],
                     s["title"],
+                    s.get("episode_type", episode_type),
+                    s.get("gig_style", gig_style),
                     s["genre"],
                     s["flavor"],
                     s["hook_style"],
@@ -542,6 +623,8 @@ def run_comedy_tournament(
                     "id": cid,
                     "candidate_index": item["candidate_index"],
                     "title": s["title"],
+                    "episode_type": s.get("episode_type", episode_type),
+                    "gig_style": s.get("gig_style", gig_style),
                     "genre": s["genre"],
                     "flavor": s["flavor"],
                     "hook_style": s["hook_style"],
