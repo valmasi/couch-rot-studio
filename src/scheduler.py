@@ -1,0 +1,114 @@
+"""10-Shorts-Per-Day (Every 2 Hours) Autonomous Scheduler + Self-Improving Agent Loop."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from .config import SETTINGS
+from .db import init_db
+from .optimizer_agent import run_evolution_cycle, sync_live_youtube_analytics
+from .pipeline import retry_failed_tiktok_posts, run_slot_pipeline
+
+logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(message)s")
+log = logging.getLogger("couch_rot.scheduler")
+
+
+def _job_run_slot(slot_label: str) -> None:
+    now = datetime.now(timezone.utc)
+    slot_key = f"auto_{now.strftime('%Y%m%d')}_{slot_label.replace(':', '')}"
+    publish_at = (now + timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    log.info("Starting 3-candidate comedy tournament for slot %s...", slot_key)
+    try:
+        res = run_slot_pipeline(
+            slot_key=slot_key,
+            scheduled_for=publish_at,
+            render_winner=True,
+        )
+        winner = res.get("rendered_winner") or {}
+        tt = res.get("tiktok_result") or {}
+        log.info(
+            "Slot %s COMPLETE! Winner: '%s' (score %.1f) -> %s | TikTok: %s (%s)",
+            slot_key,
+            winner.get("title"),
+            winner.get("total_score", 0.0),
+            winner.get("video_path"),
+            tt.get("status", "skipped"),
+            tt.get("message", ""),
+        )
+    except Exception as exc:
+        log.exception("Slot %s failed: %s", slot_key, exc)
+
+
+def _job_retry_tiktok() -> None:
+    try:
+        retried = retry_failed_tiktok_posts(max_slots=3)
+        if retried:
+            log.info("TikTok auto-retry sweep processed %d slot(s).", len(retried))
+    except Exception as exc:
+        log.exception("TikTok retry sweep failed: %s", exc)
+
+
+def _job_optimize_channel() -> None:
+    log.info("Running Self-Improving Growth & SEO Agent cycle...")
+    try:
+        sync_res = sync_live_youtube_analytics()
+        evo_res = run_evolution_cycle()
+        log.info("Analytics sync: %s | Evolution: %s", sync_res, evo_res.get("changelog") or evo_res.get("message"))
+    except Exception as exc:
+        log.exception("Optimizer cycle failed: %s", exc)
+
+
+def create_scheduler() -> BackgroundScheduler:
+    init_db()
+    sched = BackgroundScheduler(timezone=SETTINGS.timezone)
+
+    # Register all 10 daily slots (each fires 25 minutes before target publish time so winner renders ahead!)
+    for slot_hhmm in SETTINGS.schedule_slots:
+        hh, mm = [int(x) for x in slot_hhmm.split(":")]
+        fire_dt = datetime(2026, 1, 1, hh, mm) - timedelta(minutes=25)
+        sched.add_job(
+            _job_run_slot,
+            trigger=CronTrigger(hour=fire_dt.hour, minute=fire_dt.minute),
+            args=[slot_hhmm],
+            id=f"short_slot_{slot_hhmm}",
+            replace_existing=True,
+        )
+
+    # Run the Self-Improving Optimizer Agent every 6 hours
+    sched.add_job(
+        _job_optimize_channel,
+        trigger=CronTrigger(hour="*/6", minute=10),
+        id="self_improving_optimizer",
+        replace_existing=True,
+    )
+
+    # Hands-free TikTok retry sweep every 30 minutes for any transient upload hiccups
+    sched.add_job(
+        _job_retry_tiktok,
+        trigger=CronTrigger(minute="*/30"),
+        id="tiktok_retry_sweep",
+        replace_existing=True,
+    )
+    return sched
+
+
+def main() -> None:
+    sched = create_scheduler()
+    sched.start()
+    log.info("COUCH ROT 10x/day Autonomous Scheduler ONLINE (%d slots/day, tz=%s)", len(SETTINGS.schedule_slots), SETTINGS.timezone)
+    for job in sched.get_jobs():
+        log.info("  Scheduled job: %s -> next run %s", job.id, job.next_run_time)
+    try:
+        while True:
+            time.sleep(30)
+    except KeyboardInterrupt:
+        sched.shutdown()
+
+
+if __name__ == "__main__":
+    main()

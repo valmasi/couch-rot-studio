@@ -1,0 +1,570 @@
+"""3-Candidate Comedy Tournament Engine + 7-Dimension Ruthless Roast Judge."""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from .config import (
+    BANNED_AI_CLICHES,
+    CAST,
+    COMEDY_FLAVORS,
+    GENRES,
+    HARD_SAFETY_BLOCKLIST,
+    HOOK_STYLES,
+    VALID_EMOTIONS,
+    VALID_SFX,
+)
+from .db import get_active_genome, get_conn, init_db, utc_now
+from .llm_router import ROUTER
+from .seed_scripts import SEED_SCRIPTS
+from .trend_harvester import harvest_live_topics
+
+
+# =============================================================================
+# THOMPSON SAMPLING ARM SELECTION (Exploit winners + Explore wild comedy angles)
+# =============================================================================
+def sample_arm(dimension: str, exclude: Optional[List[str]] = None) -> str:
+    exclude = exclude or []
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT arm_key, alpha, beta FROM bandit_arms WHERE dimension = ?",
+            (dimension,),
+        ).fetchall()
+    candidates = [r for r in rows if r["arm_key"] not in exclude]
+    if not candidates:
+        candidates = list(rows)
+    best_key = candidates[0]["arm_key"]
+    best_draw = -1.0
+    for r in candidates:
+        # Beta distribution draw for Thompson Sampling
+        draw = random.betavariate(max(0.5, float(r["alpha"])), max(0.5, float(r["beta"])))
+        if draw > best_draw:
+            best_draw = draw
+            best_key = r["arm_key"]
+    return best_key
+
+
+def select_three_distinct_angles() -> List[Dict[str, str]]:
+    """Pick 3 genuinely different comedy combos so the 3 candidates compete across flavor, genre, and hook."""
+    used_genres: List[str] = []
+    used_flavors: List[str] = []
+    used_hooks: List[str] = []
+    used_leads: List[str] = []
+    angles: List[Dict[str, str]] = []
+
+    for _ in range(3):
+        genre = sample_arm("genre", exclude=used_genres)
+        flavor = sample_arm("flavor", exclude=used_flavors)
+        hook = sample_arm("hook_style", exclude=used_hooks)
+        lead = sample_arm("lead_character", exclude=used_leads)
+        used_genres.append(genre)
+        used_flavors.append(flavor)
+        used_hooks.append(hook)
+        used_leads.append(lead)
+        angles.append(
+            {
+                "genre": genre,
+                "flavor": flavor,
+                "hook_style": hook,
+                "lead_character": lead,
+            }
+        )
+    return angles
+
+
+# =============================================================================
+# SCRIPT NORMALIZATION & DETERMINISTIC COMEDY/SAFETY SCORING
+# =============================================================================
+def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict[str, Any]:
+    lines_out: List[Dict[str, Any]] = []
+    for item in raw.get("lines", []):
+        speaker = str(item.get("speaker", "JAX")).upper().strip()
+        if speaker not in CAST:
+            speaker = "JAX"
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        emotion = str(item.get("emotion", "neutral")).lower().strip()
+        if emotion not in VALID_EMOTIONS:
+            emotion = "neutral"
+        sfx = str(item.get("sfx", "none")).lower().strip()
+        if sfx not in VALID_SFX:
+            sfx = "none"
+        entry: Dict[str, Any] = {
+            "speaker": speaker,
+            "text": text,
+            "emotion": emotion,
+            "sfx": sfx,
+            "interrupt": bool(item.get("interrupt", False)),
+        }
+        cutaway = item.get("cutaway")
+        if cutaway and isinstance(cutaway, str) and cutaway.strip():
+            entry["cutaway"] = cutaway.strip()[:56]
+        lines_out.append(entry)
+
+    seo = raw.get("seo", {}) or {}
+    title = str(raw.get("title") or seo.get("title") or "3 AM Couch Rot").strip()[:85]
+    seo_out = {
+        "title": str(seo.get("title") or f"{title} #shorts #darkhumor").strip()[:95],
+        "description": str(
+            seo.get("description")
+            or f"{title} — Jax, Milo, and Zoe ruin your sleep schedule. New COUCH ROT animated dark-comedy shorts every 2 hours."
+        ).strip(),
+        "tags": list(seo.get("tags") or ["dark humor", "dark comedy", "animated shorts", "couch rot", "funny friends"])[:15],
+        "pinned_comment": str(
+            seo.get("pinned_comment") or "Who won this argument — Jax, Milo, or Zoe? Drop your verdict 👇"
+        ).strip(),
+    }
+
+    return {
+        "title": title,
+        "genre": raw.get("genre", fallback_meta["genre"]),
+        "flavor": raw.get("flavor", fallback_meta["flavor"]),
+        "hook_style": raw.get("hook_style", fallback_meta["hook_style"]),
+        "lead_character": raw.get("lead_character", fallback_meta["lead_character"]),
+        "topic": str(raw.get("topic") or fallback_meta.get("topic", "3 AM dark banter")),
+        "lines": lines_out,
+        "seo": seo_out,
+    }
+
+
+def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, float], List[str]]:
+    """Fast, ruthless heuristic scorer covering Shorts retention mechanics, pacing, and monetization safety."""
+    lines = script.get("lines", [])
+    full_text = " ".join(l["text"] for l in lines)
+    lower_text = full_text.lower()
+    words = full_text.split()
+    word_count = len(words)
+    notes: List[str] = []
+
+    # 1. Monetization & ToS safety guardrail
+    safety = 9.5
+    for bad in HARD_SAFETY_BLOCKLIST:
+        if bad in lower_text:
+            safety = 0.0
+            notes.append(f"BLOCKED_SAFETY:{bad}")
+
+    # 2. Hook punch (first line length & immediate tension)
+    hook_score = 7.0
+    if lines:
+        first = lines[0]["text"]
+        first_words = len(first.split())
+        if 6 <= first_words <= 18:
+            hook_score += 1.6
+        elif first_words > 24:
+            hook_score -= 1.8
+            notes.append("Hook too wordy (>24 words)")
+        if "?" in first or "!" in first or "—" in first or "..." in first:
+            hook_score += 0.7
+        for cliche in BANNED_AI_CLICHES:
+            if cliche in first.lower():
+                hook_score -= 3.5
+                notes.append(f"AI cliché in hook: '{cliche}'")
+
+    # 3. Banter chemistry (all 3 friends participate + snappy turn-taking + interruptions)
+    speakers_present = {l["speaker"] for l in lines}
+    chemistry = 6.2 + (1.2 if len(speakers_present) == 3 else -2.0)
+    if 6 <= len(lines) <= 10:
+        chemistry += 1.3
+    interrupt_count = sum(1 for l in lines if l.get("interrupt"))
+    chemistry += min(0.9, interrupt_count * 0.45)
+
+    # 4. Laugh density & production punch (SFX + visual cutaways + concise turns)
+    sfx_count = sum(1 for l in lines if l.get("sfx", "none") != "none")
+    cutaway_count = sum(1 for l in lines if l.get("cutaway"))
+    avg_line_words = word_count / max(1, len(lines))
+    laugh_density = 6.5
+    if 10 <= avg_line_words <= 18:
+        laugh_density += 1.2
+    laugh_density += min(1.0, sfx_count * 0.25)
+    laugh_density += min(1.0, cutaway_count * 0.5)
+
+    # 5. Dark wit originality (penalize AI clichés anywhere)
+    originality = 7.8
+    cliche_hits = sum(1 for c in BANNED_AI_CLICHES if c in lower_text)
+    originality -= cliche_hits * 1.8
+    if 75 <= word_count <= 130:
+        originality += 0.9
+    elif word_count < 55 or word_count > 155:
+        originality -= 1.4
+        notes.append(f"Duration out of Shorts sweet spot ({word_count} words)")
+
+    # 6. Loop & comment-bait retention
+    loop_score = 7.2
+    seo = script.get("seo", {})
+    if seo.get("pinned_comment") and "?" in seo["pinned_comment"]:
+        loop_score += 1.1
+    if lines and lines[-1].get("sfx") in {"boom", "rimshot", "sting"}:
+        loop_score += 0.8
+    if lines and len(lines[-1]["text"].split()) <= 16:
+        loop_score += 0.5
+
+    # 7. SEO virality
+    seo_score = 7.0
+    title = seo.get("title", "")
+    if 20 <= len(title) <= 68:
+        seo_score += 1.2
+    if "#shorts" in title.lower():
+        seo_score += 0.5
+    if len(seo.get("tags", [])) >= 5:
+        seo_score += 0.8
+
+    def clamp(v: float) -> float:
+        return round(max(0.0, min(10.0, v)), 2)
+
+    scores = {
+        "hook_punch": clamp(hook_score),
+        "laugh_density": clamp(laugh_density),
+        "banter_chemistry": clamp(chemistry),
+        "dark_wit_originality": clamp(originality),
+        "loop_retention": clamp(loop_score),
+        "seo_virality": clamp(seo_score),
+        "monetization_safety": clamp(safety),
+    }
+    return scores, notes
+
+
+def compute_weighted_total(scores: Dict[str, float]) -> float:
+    if scores.get("monetization_safety", 10.0) < 5.0:
+        return 0.0
+    weights = {
+        "hook_punch": 0.24,
+        "laugh_density": 0.24,
+        "banter_chemistry": 0.16,
+        "dark_wit_originality": 0.16,
+        "loop_retention": 0.10,
+        "seo_virality": 0.06,
+        "monetization_safety": 0.04,
+    }
+    total = sum(scores.get(k, 5.0) * w for k, w in weights.items())
+    return round(total * 10.0, 2)  # 0 to 100 scale
+
+
+# =============================================================================
+# GENERATION + HEAD-TO-HEAD LLM ROAST JUDGE
+# =============================================================================
+def _build_writer_system_prompt(genome: Dict[str, Any]) -> str:
+    cast_desc = "\n".join(
+        f"- {k} ({v['archetype']}): {v['personality']}" for k, v in CAST.items()
+    )
+    rules_desc = "\n".join(f"  {i+1}. {r}" for i, r in enumerate(genome["rules"]))
+    return f"""You are the head comedy writer for "COUCH ROT", the sharpest, funniest dark-humor animated YouTube Shorts channel for 18-25 year olds.
+
+THE TRIO (Three broke 20-something best friends on a stained thrift couch at 3 AM):
+{cast_desc}
+
+EVOLVED WRITING DNA (Generation {genome['generation']}):
+{rules_desc}
+
+STRICT COMEDY & FORMAT RULES:
+- Must actually make a sharp 21-year-old laugh out loud. ZERO corny dad jokes, ZERO corporate LinkedIn humor, ZERO "hey guys" intros.
+- Dark humor = morbid hypotheticals, terrifyingly true science/history, cynical takes on billionaires/AI/rent/current events, ruthless friend-group roasting, chaotic character impressions.
+- Stay YouTube-monetizable: NO slurs, NO self-harm encouragement, NO hate speech against protected groups. Punch up, punch at absurdity, and punch brutally at each other.
+- Write 7 to 9 rapid-fire dialogue lines (total 85 to 125 spoken words = ~28-38 seconds).
+- Include 2 punchy `cutaway` graphic card gags (short 3-6 word meme captions like "BALANCE: -$14.82" or "1885 RX: COCAINE + VIBES").
+- Use `sfx` from: none, boom, scratch, sting, bleep, rimshot, crickets, pop, whoosh (use 3-5 well-timed hits, don't spam).
+- Use `emotion` from: neutral, smug, deadpan, shocked, angry, laughing, unhinged.
+- Set `"interrupt": true` on 1-2 lines where a friend cuts in mid-thought.
+
+Return ONLY valid JSON matching this exact schema:
+{{
+  "title": "Short punchy title under 55 chars",
+  "topic": "Specific premise",
+  "lines": [
+    {{"speaker": "JAX|MILO|ZOE", "text": "...", "emotion": "...", "sfx": "...", "interrupt": false, "cutaway": "OPTIONAL 3-6 WORD MEME CARD"}}
+  ],
+  "seo": {{
+    "title": "Viral clickable Shorts title <= 65 chars with #shorts",
+    "description": "2-sentence Gen-Z description with searchable keywords",
+    "tags": ["8-12 targeted SEO tags"],
+    "pinned_comment": "Funny provocative question to trigger comment wars"
+  }}
+}}"""
+
+
+def _generate_single_candidate_llm(
+    angle: Dict[str, str],
+    topic: str,
+    genome: Dict[str, Any],
+    candidate_num: int,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    flavor_info = COMEDY_FLAVORS[angle["flavor"]]
+    genre_desc = GENRES[angle["genre"]]
+    hook_desc = HOOK_STYLES[angle["hook_style"]]
+    seo_kw = ", ".join(genome["seo_keywords"][:8])
+
+    user_prompt = f"""Write Candidate #{candidate_num} for our next YouTube Short.
+
+ASSIGNED COMEDY BRIEF:
+- Genre: {angle['genre']} — {genre_desc}
+- Comedy Flavor: {flavor_info['label']} — {flavor_info['description']} (Pacing: {flavor_info['pacing']})
+- Hook Style: {angle['hook_style']} — {hook_desc}
+- Lead Speaker (must deliver Line 1): {angle['lead_character']}
+- Topic / Inspiration Seed: "{topic}" (twist this creatively — make it sharper, darker, and funnier!)
+- Target SEO Keywords to weave naturally into SEO package: {seo_kw}
+
+Push your comedic boundaries. Make the punchlines sting with real wit and unexpected turns. Return strict JSON only."""
+
+    data, backend = ROUTER.generate_json(
+        system_prompt=_build_writer_system_prompt(genome),
+        user_prompt=user_prompt,
+        operation=f"write_candidate_{candidate_num}",
+        temperature=0.98,
+    )
+    if isinstance(data, dict) and data.get("lines"):
+        meta = {**angle, "topic": topic}
+        return normalize_script(data, meta), backend
+    return None, backend
+
+
+def _pick_seed_candidate(angle: Dict[str, str], used_titles: List[str]) -> Dict[str, Any]:
+    """Select an unused high-craft pilot script matching genre/flavor if offline."""
+    pool = [s for s in SEED_SCRIPTS if s["title"] not in used_titles]
+    if not pool:
+        pool = list(SEED_SCRIPTS)
+
+    # Prefer exact genre or flavor match
+    exact = [s for s in pool if s["genre"] == angle["genre"] or s["flavor"] == angle["flavor"]]
+    chosen = random.choice(exact if exact else pool)
+    # Deep copy via json roundtrip
+    return json.loads(json.dumps(chosen))
+
+
+def _llm_judge_tournament(candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Ask LLM Roast-Judge to compare all 3 candidates head-to-head and pick the genuinely funniest one."""
+    compact = []
+    for idx, c in enumerate(candidates, start=1):
+        dialogue = "\n".join(f"  {l['speaker']}: {l['text']}" for l in c["lines"])
+        compact.append(
+            f"=== CANDIDATE {idx}: {c['title']} ({c['genre']} / {c['flavor']}) ===\n{dialogue}\nTitle SEO: {c['seo']['title']}"
+        )
+
+    system_prompt = """You are a brutally honest comedy showrunner (Adult Swim / stand-up roast comic + viral YouTube Shorts strategist for ages 18-25).
+You are judging 3 candidate Shorts scripts head-to-head. Only the FUNNIEST one gets published.
+Be ruthless: punish cringe, predictable punchlines, weak hooks, or AI-sounding phrasing. Reward genuine laugh-out-loud surprise, smart dark wit, authentic friend roasting, and instant hook power.
+Return ONLY valid JSON:
+{
+  "winner_index": 1,
+  "evaluations": [
+    {
+      "candidate_index": 1,
+      "hook_punch": 8.5,
+      "laugh_density": 8.8,
+      "banter_chemistry": 9.0,
+      "dark_wit_originality": 8.7,
+      "loop_retention": 8.2,
+      "seo_virality": 8.0,
+      "monetization_safety": 9.5,
+      "roast_verdict": "Sharp 1-2 sentence showrunner verdict explaining why this hits or flops."
+    }
+  ]
+}"""
+
+    user_prompt = "Judge these 3 candidates head-to-head and rank them honestly:\n\n" + "\n\n".join(compact)
+    res, _ = ROUTER.generate_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        operation="judge_tournament",
+        temperature=0.35,
+    )
+    if isinstance(res, dict) and isinstance(res.get("evaluations"), list):
+        return res
+    return None
+
+
+def _build_local_roast_verdict(script: Dict[str, Any], scores: Dict[str, float], rank: int) -> str:
+    strongest = max(
+        ((k, v) for k, v in scores.items() if k != "monetization_safety"),
+        key=lambda x: x[1],
+    )[0].replace("_", " ")
+    weakest = min(
+        ((k, v) for k, v in scores.items() if k != "monetization_safety"),
+        key=lambda x: x[1],
+    )[0].replace("_", " ")
+    if rank == 1:
+        return (
+            f"WINNER: Crushes on {strongest} ({scores[strongest.replace(' ', '_')]:.1f}/10) with sharp "
+            f"{script['flavor'].replace('_', ' ')} energy across all 3 friends. Tightest rewatch loop."
+        )
+    return (
+        f"Runner-up #{rank}: Solid {strongest}, but edged out on {weakest} "
+        f"({scores[weakest.replace(' ', '_')]:.1f}/10) in head-to-head Shorts retention pacing."
+    )
+
+
+def run_comedy_tournament(
+    slot_key: Optional[str] = None,
+    scheduled_for: Optional[str] = None,
+    custom_topic: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate 3 diverse candidates, judge them head-to-head, save all 3 to SQLite, and crown Winner #1."""
+    init_db()
+    now = utc_now()
+    slot_key = slot_key or datetime.now(timezone.utc).strftime("slot_%Y%m%d_%H%M%S")
+    scheduled_for = scheduled_for or now
+
+    genome = get_active_genome()
+    topics = harvest_live_topics(limit=9)
+    angles = select_three_distinct_angles()
+
+    # Check recently used titles so offline fallback rotates fresh scripts
+    with get_conn() as conn:
+        recent_rows = conn.execute(
+            "SELECT title FROM candidates ORDER BY id DESC LIMIT 9"
+        ).fetchall()
+    used_titles = [r["title"] for r in recent_rows]
+
+    generated: List[Dict[str, Any]] = []
+    backends: List[str] = []
+
+    for idx in range(3):
+        angle = angles[idx]
+        topic_seed = custom_topic if (custom_topic and idx == 0) else topics[idx % len(topics)]["topic"]
+        if custom_topic and idx > 0:
+            # Give candidates 2 & 3 contrasting twists on the same custom topic!
+            twists = [
+                f"{custom_topic} (angle: unhinged hypothetical escalation)",
+                f"{custom_topic} (angle: ruthless friend roast + dark fact)",
+            ]
+            topic_seed = twists[idx - 1]
+
+        script, backend = _generate_single_candidate_llm(angle, topic_seed, genome, idx + 1)
+        if script is None:
+            script = _pick_seed_candidate(angle, used_titles)
+            used_titles.append(script["title"])
+            backend = "local_seed"
+        generated.append(script)
+        backends.append(backend)
+
+    # Phase 2: Judge all 3 candidates (deterministic + LLM roast judge blend)
+    det_results = [deterministic_score_candidate(c) for c in generated]
+    llm_judge = _llm_judge_tournament(generated) if any(b != "local_seed" for b in backends) else None
+
+    eval_by_idx: Dict[int, Dict[str, Any]] = {}
+    if llm_judge:
+        for ev in llm_judge.get("evaluations", []):
+            try:
+                eval_by_idx[int(ev["candidate_index"])] = ev
+            except Exception:
+                continue
+
+    scored_candidates: List[Dict[str, Any]] = []
+    for i, script in enumerate(generated):
+        det_scores, det_notes = det_results[i]
+        ev = eval_by_idx.get(i + 1)
+        if ev:
+            merged_scores: Dict[str, float] = {}
+            for k, dv in det_scores.items():
+                if k == "monetization_safety":
+                    merged_scores[k] = min(dv, float(ev.get(k, dv)))
+                else:
+                    lv = float(ev.get(k, dv))
+                    merged_scores[k] = round(0.35 * dv + 0.65 * max(0.0, min(10.0, lv)), 2)
+            roast = str(ev.get("roast_verdict", "")).strip()
+        else:
+            # Add tiny natural tie-breaker jitter so deterministic seed scores clearly separate
+            merged_scores = dict(det_scores)
+            roast = ""
+
+        total = compute_weighted_total(merged_scores)
+        scored_candidates.append(
+            {
+                "candidate_index": i + 1,
+                "script": script,
+                "scores": merged_scores,
+                "total_score": total,
+                "judge_roast": roast,
+                "notes": det_notes,
+                "llm_backend": backends[i],
+            }
+        )
+
+    # Rank descending by total_score
+    ranked = sorted(scored_candidates, key=lambda x: x["total_score"], reverse=True)
+    winner_idx = ranked[0]["candidate_index"]
+    for rank_pos, item in enumerate(ranked, start=1):
+        if not item["judge_roast"]:
+            item["judge_roast"] = _build_local_roast_verdict(item["script"], item["scores"], rank_pos)
+
+    # Persist slot & all 3 candidates
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO slots (slot_key, scheduled_for, status, trend_topic, created_at, updated_at)
+            VALUES (?, ?, 'staged', ?, ?, ?)
+            """,
+            (slot_key, scheduled_for, custom_topic or topics[0]["topic"], now, now),
+        )
+        slot_id = cur.lastrowid
+
+        winner_candidate_id = None
+        saved_candidates = []
+        for item in scored_candidates:
+            s = item["script"]
+            is_win = 1 if item["candidate_index"] == winner_idx else 0
+            c_cur = conn.execute(
+                """
+                INSERT INTO candidates (
+                    slot_id, candidate_index, title, genre, flavor, hook_style, lead_character,
+                    topic, script_json, seo_json, scores_json, total_score, judge_roast,
+                    is_winner, llm_backend, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    slot_id,
+                    item["candidate_index"],
+                    s["title"],
+                    s["genre"],
+                    s["flavor"],
+                    s["hook_style"],
+                    s["lead_character"],
+                    s["topic"],
+                    json.dumps(s["lines"]),
+                    json.dumps(s["seo"]),
+                    json.dumps(item["scores"]),
+                    item["total_score"],
+                    item["judge_roast"],
+                    is_win,
+                    item["llm_backend"],
+                    now,
+                ),
+            )
+            cid = c_cur.lastrowid
+            if is_win:
+                winner_candidate_id = cid
+            saved_candidates.append(
+                {
+                    "id": cid,
+                    "candidate_index": item["candidate_index"],
+                    "title": s["title"],
+                    "genre": s["genre"],
+                    "flavor": s["flavor"],
+                    "hook_style": s["hook_style"],
+                    "lead_character": s["lead_character"],
+                    "total_score": item["total_score"],
+                    "scores": item["scores"],
+                    "judge_roast": item["judge_roast"],
+                    "is_winner": bool(is_win),
+                    "llm_backend": item["llm_backend"],
+                    "lines": s["lines"],
+                    "seo": s["seo"],
+                }
+            )
+
+        conn.execute(
+            "UPDATE slots SET winner_candidate_id = ?, updated_at = ? WHERE id = ?",
+            (winner_candidate_id, utc_now(), slot_id),
+        )
+
+    return {
+        "slot_id": slot_id,
+        "slot_key": slot_key,
+        "scheduled_for": scheduled_for,
+        "winner_candidate_id": winner_candidate_id,
+        "candidates": saved_candidates,
+    }

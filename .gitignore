@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+output/
+assets/raw/
+*.mp4
+*.wav
+*.db
+*.db-wal
+*.db-shm

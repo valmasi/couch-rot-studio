@@ -1,0 +1,44 @@
+{
+  "JAX": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\jax.png",
+    "width": 398,
+    "height": 520,
+    "mouth_frac": [
+      0.64,
+      0.495
+    ],
+    "skin_rgb": [
+      217,
+      154,
+      103
+    ]
+  },
+  "MILO": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\milo.png",
+    "width": 410,
+    "height": 520,
+    "mouth_frac": [
+      0.63,
+      0.51
+    ],
+    "skin_rgb": [
+      248,
+      199,
+      165
+    ]
+  },
+  "ZOE": {
+    "sprite_path": "C:\\Users\\siral\\.gemini\\antigravity\\scratch\\couch-rot-studio\\assets\\sprites\\zoe.png",
+    "width": 379,
+    "height": 520,
+    "mouth_frac": [
+      0.33,
+      0.51
+    ],
+    "skin_rgb": [
+      244,
+      195,
+      163
+    ]
+  }
+}

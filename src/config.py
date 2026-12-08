@@ -1,0 +1,234 @@
+"""Central configuration, Cast Bible, Comedy Flavors, Genres, and Schedule settings."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+ASSETS_DIR = ROOT_DIR / "assets"
+RAW_ASSETS_DIR = ASSETS_DIR / "raw"
+SPRITES_DIR = ASSETS_DIR / "sprites"
+DATA_DIR = ROOT_DIR / "data"
+OUTPUT_DIR = ROOT_DIR / "output"
+WEB_DIR = ROOT_DIR / "web"
+DB_PATH = DATA_DIR / "couch_rot.db"
+
+
+def load_dotenv_file(env_path: Path = ROOT_DIR / ".env") -> None:
+    """Lightweight .env loader with zero extra dependency."""
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+load_dotenv_file()
+
+
+@dataclass
+class Settings:
+    channel_name: str = "COUCH ROT"
+    channel_tagline: str = "Three friends. Zero survival instincts. Ten bad takes a day."
+    target_audience: str = "18-25 Gen-Z & young millennials who love smart dark humor, chaotic friend banter, and rapid punchlines"
+
+    llm_mode: str = os.getenv("LLM_MODE", "auto")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+    ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
+
+    openai_compat_base_url: str = os.getenv("OPENAI_COMPAT_BASE_URL", "")
+    openai_compat_api_key: str = os.getenv("OPENAI_COMPAT_API_KEY", "")
+    openai_compat_model: str = os.getenv("OPENAI_COMPAT_MODEL", "")
+
+    tts_engine: str = os.getenv("TTS_ENGINE", "edge")
+    publish_mode: str = os.getenv("PUBLISH_MODE", "staging")
+    schedule_slots: List[str] = None  # type: ignore[assignment]
+    timezone: str = os.getenv("TIMEZONE", "America/New_York")
+
+    dashboard_host: str = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    dashboard_port: int = int(os.getenv("DASHBOARD_PORT", "8787"))
+
+    youtube_client_secrets: Path = ROOT_DIR / os.getenv("YOUTUBE_CLIENT_SECRETS", "data/client_secrets.json")
+    youtube_token_path: Path = ROOT_DIR / os.getenv("YOUTUBE_TOKEN_PATH", "data/youtube_token.json")
+
+    tiktok_auto_post: bool = os.getenv("TIKTOK_AUTO_POST", "true").lower() in {"1", "true", "yes", "on"}
+    tiktok_post_mode: str = os.getenv("TIKTOK_POST_MODE", "direct")
+    tiktok_privacy_level: str = os.getenv("TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE")
+    tiktok_client_key: str = os.getenv("TIKTOK_CLIENT_KEY", "")
+    tiktok_client_secret: str = os.getenv("TIKTOK_CLIENT_SECRET", "")
+    tiktok_redirect_uri: str = os.getenv("TIKTOK_REDIRECT_URI", "http://127.0.0.1:8787/api/tiktok/oauth/callback")
+    tiktok_token_path: Path = ROOT_DIR / os.getenv("TIKTOK_TOKEN_PATH", "data/tiktok_token.json")
+    tiktok_webhook_url: str = os.getenv("TIKTOK_WEBHOOK_URL", "")
+    tiktok_webhook_secret: str = os.getenv("TIKTOK_WEBHOOK_SECRET", "")
+
+    def __post_init__(self) -> None:
+        raw_slots = os.getenv(
+            "SCHEDULE_SLOTS",
+            "06:00,08:00,10:00,12:00,14:00,16:00,18:00,20:00,22:00,00:00",
+        )
+        self.schedule_slots = [s.strip() for s in raw_slots.split(",") if s.strip()]
+
+
+SETTINGS = Settings()
+
+
+# =============================================================================
+# THE CAST BIBLE — Three iconic 20-something friends on a 3 AM thrift couch
+# =============================================================================
+CAST: Dict[str, Dict] = {
+    "JAX": {
+        "name": "Jax",
+        "archetype": "The Confident Sociopath / Chaos Instigator",
+        "age": 22,
+        "voice_edge": "en-US-AndrewNeural",
+        "voice_rate": "+9%",
+        "voice_pitch": "+2Hz",
+        "color_hex": "#FFB020",
+        "color_rgb": (255, 176, 32),
+        "seat_x_ratio": 0.21,
+        "seat_y_ratio": 0.56,
+        "mouth_offset": (0.02, 0.08),
+        "eye_offset": (0.02, -0.07),
+        "sprite_file": "jax.png",
+        "personality": (
+            "Confident, broke, borderline unhinged instigator who starts terrible hypotheticals "
+            "with 'Okay hear me out', has zero empathy, roasts his friends relentlessly, "
+            "and commits 100% to awful ideas and chaotic impressions."
+        ),
+    },
+    "MILO": {
+        "name": "Milo",
+        "archetype": "The Overeducated Nihilist / Deadpan Brain",
+        "age": 23,
+        "voice_edge": "en-GB-RyanNeural",
+        "voice_rate": "+5%",
+        "voice_pitch": "-4Hz",
+        "color_hex": "#38BDF8",
+        "color_rgb": (56, 189, 248),
+        "seat_x_ratio": 0.50,
+        "seat_y_ratio": 0.55,
+        "mouth_offset": (0.0, 0.08),
+        "eye_offset": (0.0, -0.07),
+        "sprite_file": "milo.png",
+        "personality": (
+            "Exhausted, razor-sharp overeducated cynic with round glasses and deadpan British-dry delivery. "
+            "Drops horrifyingly accurate dark science, history, or current-affairs facts, dismantles Jax's "
+            "plans with brutal cold logic, and delivers devastating one-line takedowns."
+        ),
+    },
+    "ZOE": {
+        "name": "Zoe",
+        "archetype": "The Unfiltered Menace / Knockout Escalator",
+        "age": 21,
+        "voice_edge": "en-US-AvaNeural",
+        "voice_rate": "+8%",
+        "voice_pitch": "+3Hz",
+        "color_hex": "#FB7185",
+        "color_rgb": (251, 113, 133),
+        "seat_x_ratio": 0.79,
+        "seat_y_ratio": 0.56,
+        "mouth_offset": (-0.02, 0.08),
+        "eye_offset": (-0.02, -0.07),
+        "sprite_file": "zoe.png",
+        "personality": (
+            "Starts sounding like the voice of reason for 2 seconds, then drops the single darkest, "
+            "most out-of-pocket punchline in the room. Ruthless at mocking both guys, uncanny at "
+            "mimicking billionaires/influencers/NPCs, and turns every normal topic into dark chaos."
+        ),
+    },
+}
+
+# =============================================================================
+# ROTATING COMEDY FLAVORS (Combined & Dynamically Weighted by Optimizer Agent)
+# =============================================================================
+COMEDY_FLAVORS: Dict[str, Dict[str, str]] = {
+    "smart_unhinged": {
+        "label": "Smart Unhinged",
+        "description": (
+            "Clever, monetization-safe dark comedy: morbid hypotheticals, dark science/history, "
+            "cynical current affairs, existential dread, and ruthless friend-group roasting with real brains behind the punchline."
+        ),
+        "pacing": "Punchy back-and-forth escalation with a sharp twist at the end.",
+    },
+    "maximum_chaos": {
+        "label": "Maximum Chaos / Absurdist",
+        "description": (
+            "Smiling Friends / Adult Swim energy: rapid-fire tangents, unhinged character impressions, "
+            "bizarre escalations, interruptions, and chaotic surreal imagery."
+        ),
+        "pacing": "Fast, interrupt-heavy, escalating absurdity every 4 seconds.",
+    },
+    "deadpan_razor": {
+        "label": "Deadpan & Razor-Sharp",
+        "description": (
+            "Bone-dry cynical wit, brutal intellectual takedowns, dark philosophy, and ice-cold "
+            "sarcasm where the funniest lines are delivered with zero emotion."
+        ),
+        "pacing": "Clean setup, icy pause, surgical knockout punchline.",
+    },
+}
+
+# =============================================================================
+# CONTENT GENRES (Wide smart range for 18-25 audience)
+# =============================================================================
+GENRES: Dict[str, str] = {
+    "morbid_hypothetical": "Absurd or darkly funny 'would you rather / what if' scenarios among broke 20-somethings",
+    "dark_science": "Horrifyingly true biology, physics, space, or psychology facts twisted into chaotic banter",
+    "current_affairs_roast": "Cynical, smart Gen-Z takes on trending news, AI, economy, billionaires, or internet culture",
+    "friend_roast": "Ruthless, affectionate-but-brutal teasing of each other's dating life, finances, or delusions",
+    "character_impressions": "Mimicking billionaires, politicians, true-crime podcasters, medieval peasants, or toxic bosses",
+    "dark_history": "Unhinged true historical moments told like messy 3 AM gossip",
+    "existential_absurdism": "Late-night 3 AM brainrot about simulation theory, corporate life, rent, and mortality",
+    "random_unhinged_bit": "Completely unexpected rapid-fire premise that spirals wildly out of control in 30 seconds",
+}
+
+# =============================================================================
+# HOOK ARCHETYPES (First 1.5 seconds — designed to crush Shorts swipe-away)
+# =============================================================================
+HOOK_STYLES: Dict[str, str] = {
+    "cold_accusation": "Opens mid-argument accusing a friend of something unhinged ('You would 100% sell my kidney for a PS5.')",
+    "unhinged_question": "Drops an immediate jaw-dropping hypothetical ('If you died in an IKEA, how long before they price-tag you?')",
+    "dark_fact_bomb": "Leads with a shocking 1-sentence true fact that sounds fake ('Fun fact: your brain knows you're broke before you do.')",
+    "mid_impression": "Starts cold inside a ridiculous character impression before the other two roast them",
+    "hot_take_grenade": "Opens with a nuclear opinion on modern life/current affairs that instantly triggers comments",
+}
+
+# Banned AI clichés & monetization-safety guardrails
+BANNED_AI_CLICHES = [
+    "buckle up",
+    "let's dive in",
+    "delve",
+    "in today's video",
+    "hey guys",
+    "what's up everyone",
+    "don't forget to like and subscribe",
+    "smash that like",
+    "let's unpack",
+    "picture this",
+    "imagine a world",
+    "plot twist:",
+]
+
+# Hard YouTube ToS / demonetization safety filter (keeps dark humor sharp, smart, and monetizable)
+HARD_SAFETY_BLOCKLIST = [
+    "kill yourself",
+    "commit suicide",
+    "how to make a bomb",
+    "school shooting",
+    "racial slur",
+]
+
+VALID_EMOTIONS = {"neutral", "smug", "deadpan", "shocked", "angry", "laughing", "unhinged"}
+VALID_SFX = {"none", "boom", "scratch", "sting", "bleep", "rimshot", "crickets", "pop", "whoosh"}

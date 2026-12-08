@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>COUCH ROT Studio — Autonomous Dark-Comedy Shorts Factory</title>
+  <style>
+    :root {
+      --bg: #0a0b10;
+      --panel: #131520;
+      --panel-2: #191c2b;
+      --border: #262a3f;
+      --text: #eef1f8;
+      --muted: #8b93ad;
+      --jax: #ffb020;
+      --milo: #38bdf8;
+      --zoe: #fb7185;
+      --green: #34d399;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #1b1328 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 11, 16, 0.88);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand-badge {
+      background: linear-gradient(135deg, var(--zoe), var(--jax));
+      color: #09090d;
+      font-weight: 900;
+      padding: 6px 12px;
+      border-radius: 10px;
+      letter-spacing: 1px;
+      font-size: 14px;
+    }
+    .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.4px; }
+    .brand small { color: var(--muted); display: block; font-size: 12px; }
+    .cast-strip { display: flex; align-items: center; gap: 10px; }
+    .cast-pill {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 4px 12px 4px 5px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    }
+    .cast-pill img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #0f111a; }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 24px 28px 60px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 22px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+      padding: 10px 18px; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 13px;
+      transition: all 0.15s;
+    }
+    .tab-btn.active, .tab-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--zoe); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+    }
+    .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 700; }
+    .kpi .val { font-size: 26px; font-weight: 900; margin-top: 6px; }
+    .kpi .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+    .action-bar {
+      background: linear-gradient(135deg, rgba(251, 113, 133, 0.12), rgba(255, 176, 32, 0.08));
+      border: 1px solid rgba(251, 113, 133, 0.35);
+      border-radius: 16px; padding: 18px 20px; margin-bottom: 24px;
+      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    }
+    .action-bar input {
+      flex: 1; min-width: 260px; background: #0c0e16; border: 1px solid var(--border);
+      color: var(--text); padding: 12px 14px; border-radius: 10px; font-size: 14px;
+    }
+    .btn {
+      background: linear-gradient(135deg, var(--zoe), var(--jax));
+      color: #09090d; border: none; padding: 12px 20px; border-radius: 10px;
+      font-weight: 900; cursor: pointer; font-size: 13px; letter-spacing: 0.3px;
+      transition: transform 0.12s, opacity 0.15s;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.5; cursor: wait; }
+    .btn-ghost {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    }
+    .btn-ghost:hover { border-color: var(--milo); }
+
+    .schedule-strip {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 24px;
+    }
+    .slot-chip {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 11px; font-size: 12px; font-weight: 700; color: var(--milo);
+    }
+
+    .slot-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
+      padding: 20px; margin-bottom: 24px;
+    }
+    .slot-head {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+    }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800;
+      text-transform: uppercase; letter-spacing: 0.6px;
+    }
+    .badge-win { background: rgba(52, 211, 153, 0.16); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.45); }
+    .badge-flavor { background: rgba(167, 139, 250, 0.15); color: var(--purple); border: 1px solid rgba(167, 139, 250, 0.35); }
+    .badge-genre { background: rgba(56, 189, 248, 0.14); color: var(--milo); border: 1px solid rgba(56, 189, 248, 0.3); }
+
+    .arena-layout { display: grid; grid-template-columns: 310px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 980px) { .arena-layout { grid-template-columns: 1fr; } }
+
+    .phone-frame {
+      background: #06070a; border: 2px solid var(--border); border-radius: 26px;
+      padding: 10px; text-align: center;
+    }
+    .phone-frame video {
+      width: 100%; border-radius: 18px; aspect-ratio: 9 / 16; background: #000; display: block;
+    }
+    .cand-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+    .cand-box {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .cand-box.winner { border-color: var(--green); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25); }
+    .score-pill {
+      font-size: 20px; font-weight: 900; color: var(--jax);
+    }
+    .roast-box {
+      background: rgba(251, 113, 133, 0.09); border-left: 3px solid var(--zoe);
+      padding: 8px 10px; font-size: 12px; color: #f6c2cc; border-radius: 4px;
+    }
+    .script-lines {
+      background: #0c0e15; border-radius: 10px; padding: 10px; max-height: 230px; overflow-y: auto;
+      font-size: 12.5px; line-height: 1.45;
+    }
+    .script-line { margin-bottom: 6px; }
+    .spk-JAX { color: var(--jax); font-weight: 800; }
+    .spk-MILO { color: var(--milo); font-weight: 800; }
+    .spk-ZOE { color: var(--zoe); font-weight: 800; }
+    .seo-box {
+      font-size: 12px; color: var(--muted); background: #0f121c; border-radius: 10px; padding: 10px;
+    }
+
+    .bar-row { margin-bottom: 10px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .bar-track { height: 9px; background: #0d1018; border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--milo), var(--zoe)); border-radius: 99px; }
+
+    .panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 700; }
+    .form-group input, .form-group select {
+      width: 100%; background: #0b0d14; border: 1px solid var(--border); color: var(--text);
+      padding: 10px 12px; border-radius: 9px; font-size: 13px;
+    }
+    .hidden { display: none; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: #161a29; border: 1px solid var(--green);
+      color: var(--text); padding: 12px 18px; border-radius: 12px; font-size: 13px; font-weight: 700;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-badge">COUCH ROT</div>
+      <div>
+        <h1>Autonomous Dark-Comedy Shorts Studio</h1>
+        <small>3-Candidate Comedy Tournament • 10 Shorts/Day (Every 2 Hours) • Self-Improving Agent</small>
+      </div>
+    </div>
+    <div class="cast-strip" id="castStrip"></div>
+  </div>
+
+  <div class="container">
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="action-bar">
+      <input id="customTopic" placeholder="Optional custom topic/news (leave blank to auto-harvest live trends + Thompson Sampling genres)..." />
+      <button class="btn" id="btnGen" onclick="generateSlot()">⚡ Generate 3 Candidates & Render Winner</button>
+      <button class="btn btn-ghost" id="btnSched" onclick="toggleScheduler()">🕒 Start 10x/Day Scheduler</button>
+      <button class="btn btn-ghost" onclick="runEvolution()">🧬 Run Self-Improving Agent</button>
+    </div>
+
+    <div class="schedule-strip" id="scheduleStrip"></div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('arena', this)">🎬 3-Candidate Comedy Arena & Videos</button>
+      <button class="tab-btn" onclick="switchTab('brain', this)">🧬 Self-Improving Agent Brain & SEO DNA</button>
+      <button class="tab-btn" onclick="switchTab('settings', this)">⚙️ TikTok Hands-Free, LLM Budget & YouTube</button>
+    </div>
+
+    <div id="tab-arena"></div>
+    <div id="tab-brain" class="hidden"></div>
+    <div id="tab-settings" class="hidden"></div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    let OVERVIEW = null;
+    let SLOTS = [];
+    let OPTIMIZER = null;
+    let TIKTOK_INFO = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 4200);
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      ['arena', 'brain', 'settings'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+      });
+    }
+
+    async function loadAll() {
+      const [ov, sl, op, tt] = await Promise.all([
+        fetch('/api/overview').then(r => r.json()),
+        fetch('/api/slots').then(r => r.json()),
+        fetch('/api/optimizer').then(r => r.json()),
+        fetch('/api/tiktok/status').then(r => r.json()),
+      ]);
+      OVERVIEW = ov;
+      SLOTS = sl;
+      OPTIMIZER = op;
+      TIKTOK_INFO = tt;
+      renderHeaderAndKpis();
+      renderArena();
+      renderBrain();
+      renderSettings();
+    }
+
+    function renderHeaderAndKpis() {
+      const castHtml = Object.entries(OVERVIEW.cast).map(([k, v]) => `
+        <div class="cast-pill" style="border-color:${v.color}66">
+          <img src="${v.sprite}" alt="${v.name}" />
+          <span style="color:${v.color}">${v.name}</span>
+        </div>
+      `).join('');
+      document.getElementById('castStrip').innerHTML = castHtml;
+
+      const llmLabel = OVERVIEW.llm.gemini_configured
+        ? `Gemini (${OVERVIEW.llm.gemini_model})`
+        : OVERVIEW.llm.ollama_running
+          ? `Ollama Local ($0)`
+          : `Zero-Cost Local Engine`;
+
+      const schedBtn = document.getElementById('btnSched');
+      schedBtn.textContent = OVERVIEW.scheduler_running ? '🟢 10x/Day Scheduler ACTIVE (Click to Stop)' : '🕒 Start 10x/Day Scheduler';
+
+      document.getElementById('kpiGrid').innerHTML = `
+        <div class="kpi">
+          <div class="label">Total Spent / Projected Mo.</div>
+          <div class="val" style="color:var(--green)">$${OVERVIEW.costs.total_usd.toFixed(4)}</div>
+          <div class="sub">Proj. $${OVERVIEW.costs.projected_monthly_usd.toFixed(2)}/mo • Render: $0.00</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Shorts Rendered / Candidates</div>
+          <div class="val">${OVERVIEW.counts.rendered_videos} <span style="font-size:15px;color:var(--muted)">/ ${OVERVIEW.counts.candidates}</span></div>
+          <div class="sub">3 candidates compete per 2-hour slot</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Agent DNA Generation</div>
+          <div class="val" style="color:var(--purple)">Gen ${OPTIMIZER.active_genome.generation}</div>
+          <div class="sub">Avg Viral Fitness: ${OPTIMIZER.summary.avg_fitness}/100</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Active Brain & Publish Mode</div>
+          <div class="val" style="font-size:17px;color:var(--milo)">${llmLabel}</div>
+          <div class="sub">YT: ${OVERVIEW.youtube.ready_for_live_upload ? 'Connected' : 'Staging'} • Mode: ${OVERVIEW.channel.publish_mode.toUpperCase()}</div>
+        </div>
+        <div class="kpi">
+          <div class="label">TikTok Hands-Free Auto-Post</div>
+          <div class="val" style="font-size:17px;color:${OVERVIEW.tiktok.ready_hands_free && OVERVIEW.tiktok.auto_post ? 'var(--green)' : 'var(--jax)'}">
+            ${OVERVIEW.tiktok.auto_post ? (OVERVIEW.tiktok.ready_hands_free ? '🟢 HANDS-FREE LIVE' : '🟡 AUTO ON (Connect)') : '⚪ PAUSED'}
+          </div>
+          <div class="sub">Mode: ${OVERVIEW.tiktok.post_mode.toUpperCase()} • ${OVERVIEW.tiktok.post_mode === 'webhook' ? (OVERVIEW.tiktok.webhook_configured ? 'Webhook Ready' : 'Set Webhook') : (OVERVIEW.tiktok.oauth_connected ? 'OAuth Connected' : 'Connect OAuth')}</div>
+        </div>
+      `;
+
+      document.getElementById('scheduleStrip').innerHTML =
+        `<span style="color:var(--muted);font-size:12px;font-weight:700;align-self:center;margin-right:4px">10 DAILY SLOTS (2H APART):</span>` +
+        OVERVIEW.channel.schedule_slots.map(s => `<div class="slot-chip">${s}</div>`).join('');
+    }
+
+    function renderArena() {
+      const el = document.getElementById('tab-arena');
+      if (!SLOTS.length) {
+        el.innerHTML = `<div class="slot-card" style="text-align:center;padding:48px">
+          <h2>No Shorts generated yet!</h2>
+          <p style="color:var(--muted)">Click <b>Generate 3 Candidates & Render Winner</b> above to watch Jax, Milo, and Zoe battle in a 3-way comedy tournament and render a 1080×1920 animated Short.</p>
+        </div>`;
+        return;
+      }
+
+      el.innerHTML = SLOTS.map(slot => {
+        const winner = slot.candidates.find(c => c.is_winner) || slot.candidates[0];
+        const ttBadgeColor = ['published', 'inbox', 'webhook_sent'].includes(slot.tiktok_status) ? 'var(--green)' : (slot.tiktok_status === 'failed' ? 'var(--zoe)' : 'var(--muted)');
+        const videoHtml = winner && winner.video_url
+          ? `<video controls playsinline preload="metadata" poster="${winner.thumbnail_url || ''}" src="${winner.video_url}"></video>
+             <div style="margin-top:10px;font-size:12px;color:var(--muted)">
+               <b>Winner:</b> ${winner.title} (${winner.duration_sec ? winner.duration_sec.toFixed(1) + 's' : ''})
+             </div>
+             <div style="margin-top:6px;font-size:11px;color:${ttBadgeColor}">
+               <b>TikTok:</b> ${(slot.tiktok_status || 'pending').toUpperCase()}${slot.tiktok_error ? ' — ' + slot.tiktok_error.slice(0, 60) : ''}
+             </div>
+             <button class="btn" style="width:100%;margin-top:8px;padding:9px" onclick="publishTikTok(${slot.id})">
+               🎵 ${['published', 'webhook_sent'].includes(slot.tiktok_status) ? 'Re-Post to TikTok' : 'Post Final Video to TikTok'}
+             </button>
+             <button class="btn btn-ghost" style="width:100%;margin-top:6px;padding:9px" onclick="publishSlot(${slot.id})">
+               🚀 ${OVERVIEW.youtube.ready_for_live_upload ? 'Upload to YouTube Now' : 'Check YouTube Staging Status'}
+             </button>`
+          : `<div style="padding:40px 10px;color:var(--muted)">No video rendered yet</div>`;
+
+        const candsHtml = slot.candidates.map((c, idx) => `
+          <div class="cand-box ${c.is_winner ? 'winner' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+              <div>
+                ${c.is_winner ? '<span class="badge badge-win">🏆 WINNER #1</span>' : `<span class="badge" style="background:#22263a;color:var(--muted)">Candidate #${c.candidate_index}</span>`}
+                <div style="font-weight:800;font-size:15px;margin-top:6px">${c.title}</div>
+              </div>
+              <div class="score-pill">${c.total_score.toFixed(1)}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <span class="badge badge-genre">${c.genre.replaceAll('_', ' ')}</span>
+              <span class="badge badge-flavor">${c.flavor.replaceAll('_', ' ')}</span>
+              <span class="badge" style="background:#1e2233;color:var(--muted)">Lead: ${c.lead_character}</span>
+            </div>
+            <div class="roast-box"><b>Judge Verdict:</b> ${c.judge_roast}</div>
+            <div style="font-size:11px;color:var(--muted);display:grid;grid-template-columns:1fr 1fr;gap:4px">
+              <span>Hook: <b>${c.scores.hook_punch}</b></span>
+              <span>Laughs: <b>${c.scores.laugh_density}</b></span>
+              <span>Banter: <b>${c.scores.banter_chemistry}</b></span>
+              <span>Dark Wit: <b>${c.scores.dark_wit_originality}</b></span>
+              <span>Loop: <b>${c.scores.loop_retention}</b></span>
+              <span>Safety: <b>${c.scores.monetization_safety}</b></span>
+            </div>
+            <div class="script-lines">
+              ${c.lines.map(l => `
+                <div class="script-line">
+                  <span class="spk-${l.speaker}">${l.speaker}</span>
+                  <span style="color:#656d8a;font-size:10px">[${l.emotion}${l.sfx && l.sfx !== 'none' ? ' • ' + l.sfx : ''}]</span>:
+                  ${l.text}
+                  ${l.cutaway ? `<div style="color:var(--jax);font-size:11px;margin-top:2px">📺 CARD: ${l.cutaway}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+            <div class="seo-box">
+              <div><b>SEO Title:</b> ${c.seo.title}</div>
+              <div style="margin-top:4px"><b>Pinned Comment:</b> ${c.seo.pinned_comment}</div>
+              <div style="margin-top:4px"><b>Tags:</b> ${(c.seo.tags || []).join(', ')}</div>
+            </div>
+            ${!c.is_winner ? `<button class="btn btn-ghost" style="padding:8px;font-size:12px" onclick="overrideWinner(${slot.id}, ${c.id})">👑 Override & Render This Candidate</button>` : ''}
+          </div>
+        `).join('');
+
+        return `
+          <div class="slot-card">
+            <div class="slot-head">
+              <div>
+                <span style="font-weight:900;font-size:16px">Slot #${slot.id} — ${slot.slot_key}</span>
+                <span style="color:var(--muted);font-size:12px;margin-left:10px">Status: <b>${slot.status.toUpperCase()}</b> • Trend Seed: ${slot.trend_topic || 'Auto'}</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted)">Scheduled: ${slot.scheduled_for}</div>
+            </div>
+            <div class="arena-layout">
+              <div class="phone-frame">${videoHtml}</div>
+              <div class="cand-grid">${candsHtml}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderBrain() {
+      const g = OPTIMIZER.active_genome;
+      const arms = OPTIMIZER.bandit_arms;
+      const armCards = Object.entries(arms).map(([dim, list]) => `
+        <div class="slot-card" style="margin-bottom:0">
+          <h3 style="margin:0 0 14px;text-transform:uppercase;font-size:13px;letter-spacing:0.8px;color:var(--milo)">${dim.replaceAll('_', ' ')} Bandit Weights</h3>
+          ${list.map(a => `
+            <div class="bar-row">
+              <div class="bar-head">
+                <span><b>${a.arm_key.replaceAll('_', ' ')}</b> <span style="color:var(--muted)">(${a.pulls} runs • ${Math.round(a.avg_views)} avg views)</span></span>
+                <span style="color:var(--green);font-weight:800">${a.expected_score}%</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${a.expected_score}%"></div></div>
+            </div>
+          `).join('')}
+        </div>
+      `).join('');
+
+      document.getElementById('tab-brain').innerHTML = `
+        <div class="slot-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+            <div>
+              <h2 style="margin:0">Active Evolved Comedy DNA — Generation ${g.generation}</h2>
+              <small style="color:var(--muted)">${g.changelog}</small>
+            </div>
+            <button class="btn" onclick="runEvolution()">🧬 Benchmark & Evolve to Gen ${g.generation + 1}</button>
+          </div>
+          <ol style="line-height:1.7;margin:0 0 14px;padding-left:20px">
+            ${g.rules.map(r => `<li>${r}</li>`).join('')}
+          </ol>
+          <div style="font-size:12px;color:var(--muted)">
+            <b>Evolved SEO Keyword Pool:</b> ${(g.seo_keywords || []).map(k => `<span class="badge badge-genre" style="margin:2px">${k}</span>`).join(' ')}
+          </div>
+        </div>
+        <div class="panel-grid">${armCards}</div>
+      `;
+    }
+
+    function renderSettings() {
+      const llm = OVERVIEW.llm;
+      const yt = OVERVIEW.youtube;
+      const tt = OVERVIEW.tiktok;
+      const ttLogs = (TIKTOK_INFO && TIKTOK_INFO.recent_logs) || [];
+
+      document.getElementById('tab-settings').innerHTML = `
+        <div class="panel-grid">
+          <div class="slot-card">
+            <h2 style="margin-top:0">🎵 TikTok Hands-Free Auto-Posting (Every Run)</h2>
+            <p style="color:var(--muted);font-size:12.5px;margin-top:-6px;line-height:1.5">
+              Automatically publishes the winning rendered MP4 to TikTok at the end of every scheduled or manual run — zero clicks, automatic 365-day OAuth token refresh & 30-min retry sweep.
+            </p>
+            <div class="form-group">
+              <label>Hands-Free Auto-Post Per Run</label>
+              <select id="set_tt_auto">
+                <option value="true" ${tt.auto_post ? 'selected' : ''}>🟢 ENABLED — Automatically post final MP4 to TikTok after every run</option>
+                <option value="false" ${!tt.auto_post ? 'selected' : ''}>⚪ PAUSED — Manual button only</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>TikTok Posting Method</label>
+              <select id="set_tt_mode">
+                <option value="direct" ${tt.post_mode==='direct'?'selected':''}>Official TikTok Direct Post API v2 (100% Live Hands-Free, $0)</option>
+                <option value="inbox" ${tt.post_mode==='inbox'?'selected':''}>Official TikTok Inbox Draft API v2 (No Direct-Post audit needed, $0)</option>
+                <option value="webhook" ${tt.post_mode==='webhook'?'selected':''}>Webhook Bridge (n8n / Make.com / Zapier / Upload-Post — Instant Live)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Direct Post Privacy Level</label>
+              <select id="set_tt_privacy">
+                <option value="PUBLIC_TO_EVERYONE" ${tt.privacy_level==='PUBLIC_TO_EVERYONE'?'selected':''}>PUBLIC_TO_EVERYONE (falls back cleanly if app in sandbox)</option>
+                <option value="MUTUAL_FOLLOW_FRIENDS" ${tt.privacy_level==='MUTUAL_FOLLOW_FRIENDS'?'selected':''}>MUTUAL_FOLLOW_FRIENDS</option>
+                <option value="SELF_ONLY" ${tt.privacy_level==='SELF_ONLY'?'selected':''}>SELF_ONLY (Private test)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>TikTok Client Key (from developers.tiktok.com)</label>
+              <input id="set_tt_key" placeholder="${tt.client_configured ? '•••••••• (Configured)' : 'Paste TikTok Client Key...'}" />
+            </div>
+            <div class="form-group">
+              <label>TikTok Client Secret</label>
+              <input id="set_tt_secret" type="password" placeholder="${tt.client_configured ? '•••••••• (Configured)' : 'Paste TikTok Client Secret...'}" />
+            </div>
+            <div class="form-group">
+              <label>OAuth Redirect URI (add this exact URL in TikTok Developer Portal)</label>
+              <input id="set_tt_redir" value="${tt.redirect_uri}" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+              <button class="btn" onclick="saveSettings()">💾 Save TikTok Config</button>
+              <button class="btn btn-ghost" onclick="connectTikTokOAuth()">🔐 Connect TikTok Account (OAuth)</button>
+            </div>
+            <hr style="border:none;border-top:1px solid var(--border);margin:14px 0" />
+            <div class="form-group">
+              <label>Optional Webhook Bridge URL (POSTs multipart short.mp4 + caption/tags)</label>
+              <input id="set_tt_webhook" value="${tt.webhook_url || ''}" placeholder="https://hook.us1.make.com/... or n8n webhook URL" />
+            </div>
+            <div class="form-group">
+              <label>Optional Webhook Bearer Secret</label>
+              <input id="set_tt_wh_secret" type="password" placeholder="Optional Authorization: Bearer token" />
+            </div>
+            <button class="btn btn-ghost" onclick="testTikTokWebhook()">🧪 Save & Test Webhook</button>
+            <div style="margin-top:14px;padding:10px;background:#0c0f18;border-radius:10px;font-size:12px">
+              <div>Status: <b>${tt.ready_hands_free ? '🟢 READY FOR HANDS-FREE POSTING' : '🟡 Needs TikTok OAuth or Webhook URL'}</b></div>
+              <div>OAuth Token: <b>${tt.oauth_connected ? '🟢 Connected (' + (tt.open_id || 'active') + ')' : '⚪ Not Connected'}</b></div>
+            </div>
+            ${ttLogs.length ? `<div style="margin-top:12px;font-size:11.5px;color:var(--muted)"><b>Recent TikTok Runs:</b>${ttLogs.slice(0, 5).map(l => `<div style="margin-top:4px">• Slot #${l.slot_id} [${l.mode}] → <b>${l.status.toUpperCase()}</b> ${l.detail ? '— ' + l.detail.slice(0, 80) : ''}</div>`).join('')}</div>` : ''}
+          </div>
+
+          <div class="slot-card">
+            <h2 style="margin-top:0">🧠 Ultra-Lean LLM Stack ($0 Local + Pennies Cloud)</h2>
+            <div class="form-group">
+              <label>LLM Mode</label>
+              <select id="set_llm_mode">
+                <option value="auto" ${llm.mode==='auto'?'selected':''}>Auto (Gemini Flash if key set → Local Ollama $0 → Seed)</option>
+                <option value="gemini" ${llm.mode==='gemini'?'selected':''}>Gemini Flash Only (~$0.50-$3/mo at 30 scripts/day)</option>
+                <option value="ollama" ${llm.mode==='ollama'?'selected':''}>100% Free Local Ollama ($0/mo)</option>
+                <option value="local_seed" ${llm.mode==='local_seed'?'selected':''}>Offline Pilot Seed Engine ($0/mo)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Gemini API Key (leave blank for $0 local mode)</label>
+              <input id="set_gemini_key" type="password" placeholder="${llm.gemini_configured ? '•••••••• (Configured)' : 'Paste Google AI Studio key...'}" />
+            </div>
+            <div class="form-group">
+              <label>Gemini Model</label>
+              <input id="set_gemini_model" value="${llm.gemini_model}" />
+            </div>
+            <div class="form-group">
+              <label>Local Ollama Model (${llm.ollama_running ? '🟢 Running' : '⚪ Not detected on localhost:11434'})</label>
+              <input id="set_ollama_model" value="${llm.ollama_model}" />
+            </div>
+            <div class="form-group">
+              <label>YouTube Publish Mode</label>
+              <select id="set_pub_mode">
+                <option value="staging" ${OVERVIEW.channel.publish_mode==='staging'?'selected':''}>Staging + Local Review Dashboard (Recommended first)</option>
+                <option value="live" ${OVERVIEW.channel.publish_mode==='live'?'selected':''}>Live Auto-Publish & Schedule to YouTube</option>
+              </select>
+            </div>
+            <button class="btn" onclick="saveSettings()">💾 Save Stack Configuration</button>
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0" />
+            <h3 style="margin-top:0">📺 YouTube Auto-Upload & Analytics</h3>
+            <div style="padding:12px;background:#0c0f18;border-radius:10px;font-size:12px">
+              <div>Client Secrets: <b>${yt.client_secrets_present ? '🟢 Found' : '⚪ Missing (' + yt.secrets_path + ')'}</b></div>
+              <div>OAuth Token: <b>${yt.oauth_token_present ? '🟢 Connected' : '⚪ Run python cli.py auth-youtube'}</b></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function generateSlot() {
+      const btn = document.getElementById('btnGen');
+      btn.disabled = true;
+      btn.textContent = '🎬 Writing 3 Candidates, Judging & Rendering Winner...';
+      try {
+        const topic = document.getElementById('customTopic').value.trim();
+        const res = await fetch('/api/slots/generate', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ custom_topic: topic || null, render_winner: true })
+        }).then(r => r.json());
+        const ttMsg = res.tiktok && res.tiktok.status ? ` | TikTok: ${res.tiktok.status.toUpperCase()}` : '';
+        showToast(`Rendered Winner: "${res.winner_title}" (${(res.duration_sec || 0).toFixed(1)}s)${ttMsg}`);
+        document.getElementById('customTopic').value = '';
+        await loadAll();
+      } catch (e) {
+        showToast('Error: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⚡ Generate 3 Candidates & Render Winner';
+      }
+    }
+
+    async function overrideWinner(slotId, candId) {
+      showToast('Overriding winner & rendering selected candidate...');
+      await fetch(`/api/slots/${slotId}/override/${candId}`, { method: 'POST' });
+      showToast('Override rendered! Video updated.');
+      await loadAll();
+    }
+
+    async function publishSlot(slotId) {
+      const res = await fetch(`/api/slots/${slotId}/publish`, { method: 'POST' }).then(r => r.json());
+      showToast(res.uploaded ? `Published to YouTube: ${res.url}` : (res.message || 'Staged locally.'));
+      await loadAll();
+    }
+
+    async function publishTikTok(slotId) {
+      showToast('Uploading final Short to TikTok...');
+      const res = await fetch(`/api/slots/${slotId}/publish-tiktok`, { method: 'POST' }).then(r => r.json());
+      showToast(res.message || `TikTok status: ${res.status}`);
+      await loadAll();
+    }
+
+    async function connectTikTokOAuth() {
+      await saveSettings();
+      window.location.href = '/api/tiktok/oauth/start';
+    }
+
+    async function testTikTokWebhook() {
+      await saveSettings();
+      const res = await fetch('/api/tiktok/test-webhook', { method: 'POST' }).then(r => r.json());
+      showToast(res.ok ? `Webhook ping OK (HTTP ${res.status_code})!` : (res.message || `Webhook failed (HTTP ${res.status_code})`));
+    }
+
+    async function toggleScheduler() {
+      const res = await fetch('/api/scheduler/toggle', { method: 'POST' }).then(r => r.json());
+      showToast(res.running ? `10x/Day Scheduler STARTED (${res.jobs} jobs)!` : 'Scheduler stopped.');
+      await loadAll();
+    }
+
+    async function runEvolution() {
+      showToast('Running Self-Improving Growth & SEO Agent...');
+      const res = await fetch('/api/optimizer/evolve?include_simulation=true', { method: 'POST' }).then(r => r.json());
+      const evo = res.evolution || {};
+      showToast(evo.evolved ? `Evolved to Gen ${evo.generation}! ${evo.changelog}` : (evo.message || 'Done'));
+      await loadAll();
+    }
+
+    async function saveSettings() {
+      const body = {
+        llm_mode: document.getElementById('set_llm_mode').value,
+        gemini_model: document.getElementById('set_gemini_model').value,
+        ollama_model: document.getElementById('set_ollama_model').value,
+        publish_mode: document.getElementById('set_pub_mode').value,
+        tiktok_auto_post: document.getElementById('set_tt_auto').value,
+        tiktok_post_mode: document.getElementById('set_tt_mode').value,
+        tiktok_privacy_level: document.getElementById('set_tt_privacy').value,
+        tiktok_redirect_uri: document.getElementById('set_tt_redir').value.trim(),
+        tiktok_webhook_url: document.getElementById('set_tt_webhook').value.trim(),
+      };
+      const gk = document.getElementById('set_gemini_key').value.trim();
+      if (gk) body.gemini_api_key = gk;
+      const tk = document.getElementById('set_tt_key').value.trim();
+      if (tk) body.tiktok_client_key = tk;
+      const ts = document.getElementById('set_tt_secret').value.trim();
+      if (ts) body.tiktok_client_secret = ts;
+      const tws = document.getElementById('set_tt_wh_secret').value.trim();
+      if (tws) body.tiktok_webhook_secret = tws;
+
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      showToast('Configuration saved!');
+      await loadAll();
+    }
+
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get('tiktok') === 'connected') showToast('🟢 TikTok connected! Hands-free auto-posting is ready.');
+    if (qs.get('tiktok_error')) showToast('TikTok OAuth error: ' + qs.get('tiktok_error'));
+    loadAll();
+  </script>
+</body>
+</html>

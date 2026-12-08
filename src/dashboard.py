@@ -1,0 +1,334 @@
+"""Couch Rot Studio — Local Command Center Dashboard & REST API (FastAPI)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .config import CAST, COMEDY_FLAVORS, GENRES, OUTPUT_DIR, SETTINGS, SPRITES_DIR, WEB_DIR
+from .db import get_conn, get_cost_summary, get_runtime_setting, init_db, set_runtime_setting
+from .llm_router import ROUTER
+from .optimizer_agent import (
+    get_optimizer_snapshot,
+    run_evolution_cycle,
+    simulate_audience_feedback_for_staged,
+    sync_live_youtube_analytics,
+)
+from .pipeline import (
+    override_slot_winner,
+    publish_slot_to_tiktok,
+    publish_slot_to_youtube,
+    render_candidate_by_id,
+    run_slot_pipeline,
+)
+from .scheduler import create_scheduler
+from .sprite_prep import prepare_all_sprites
+from .tiktok_client import TIKTOK
+from .youtube_client import YOUTUBE
+
+app = FastAPI(title="COUCH ROT Studio — Autonomous Dark Comedy Shorts Factory")
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+SPRITES_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/media/output", StaticFiles(directory=str(OUTPUT_DIR)), name="output_media")
+app.mount("/media/sprites", StaticFiles(directory=str(SPRITES_DIR)), name="sprite_media")
+
+_scheduler = None
+
+
+class GenerateRequest(BaseModel):
+    custom_topic: Optional[str] = None
+    render_winner: bool = True
+
+
+class SettingsUpdate(BaseModel):
+    llm_mode: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
+    ollama_base_url: Optional[str] = None
+    ollama_model: Optional[str] = None
+    publish_mode: Optional[str] = None
+    tiktok_auto_post: Optional[str] = None
+    tiktok_post_mode: Optional[str] = None
+    tiktok_privacy_level: Optional[str] = None
+    tiktok_client_key: Optional[str] = None
+    tiktok_client_secret: Optional[str] = None
+    tiktok_redirect_uri: Optional[str] = None
+    tiktok_webhook_url: Optional[str] = None
+    tiktok_webhook_secret: Optional[str] = None
+
+
+def _rel_media_url(path_str: Optional[str]) -> Optional[str]:
+    if not path_str:
+        return None
+    p = Path(path_str)
+    try:
+        rel = p.resolve().relative_to(OUTPUT_DIR.resolve())
+        return "/media/output/" + str(rel).replace("\\", "/")
+    except Exception:
+        return None
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    init_db()
+    prepare_all_sprites(force=False)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    html_path = WEB_DIR / "index.html"
+    if not html_path.exists():
+        return HTMLResponse("<h1>Couch Rot Studio</h1><p>Missing web/index.html</p>")
+    return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/overview")
+def api_overview() -> Dict[str, Any]:
+    init_db()
+    with get_conn() as conn:
+        slot_count = conn.execute("SELECT COUNT(*) AS c FROM slots").fetchone()["c"]
+        cand_count = conn.execute("SELECT COUNT(*) AS c FROM candidates").fetchone()["c"]
+        rendered_count = conn.execute("SELECT COUNT(*) AS c FROM candidates WHERE video_path IS NOT NULL").fetchone()["c"]
+    return {
+        "channel": {
+            "name": SETTINGS.channel_name,
+            "tagline": SETTINGS.channel_tagline,
+            "audience": SETTINGS.target_audience,
+            "schedule_slots": SETTINGS.schedule_slots,
+            "timezone": SETTINGS.timezone,
+            "publish_mode": get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging",
+        },
+        "counts": {
+            "slots": slot_count,
+            "candidates": cand_count,
+            "rendered_videos": rendered_count,
+        },
+        "llm": ROUTER.probe_backends(),
+        "youtube": YOUTUBE.status(),
+        "tiktok": TIKTOK.status(),
+        "costs": get_cost_summary(),
+        "scheduler_running": bool(_scheduler and _scheduler.running),
+        "cast": {k: {"name": v["name"], "archetype": v["archetype"], "color": v["color_hex"], "sprite": f"/media/sprites/{v['sprite_file']}"} for k, v in CAST.items()},
+        "flavors": COMEDY_FLAVORS,
+        "genres": GENRES,
+    }
+
+
+@app.get("/api/slots")
+def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
+    init_db()
+    with get_conn() as conn:
+        slots = conn.execute(
+            "SELECT * FROM slots ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for s in slots:
+            cands = conn.execute(
+                "SELECT * FROM candidates WHERE slot_id = ? ORDER BY total_score DESC",
+                (s["id"],),
+            ).fetchall()
+            cand_list = []
+            for c in cands:
+                analytics = conn.execute(
+                    "SELECT * FROM analytics WHERE candidate_id = ? ORDER BY id DESC LIMIT 1",
+                    (c["id"],),
+                ).fetchone()
+                cand_list.append(
+                    {
+                        "id": c["id"],
+                        "candidate_index": c["candidate_index"],
+                        "title": c["title"],
+                        "genre": c["genre"],
+                        "flavor": c["flavor"],
+                        "hook_style": c["hook_style"],
+                        "lead_character": c["lead_character"],
+                        "topic": c["topic"],
+                        "lines": json.loads(c["script_json"]),
+                        "seo": json.loads(c["seo_json"]),
+                        "scores": json.loads(c["scores_json"]),
+                        "total_score": c["total_score"],
+                        "judge_roast": c["judge_roast"],
+                        "is_winner": bool(c["is_winner"]),
+                        "video_url": _rel_media_url(c["video_path"]),
+                        "thumbnail_url": _rel_media_url(c["thumbnail_path"]),
+                        "duration_sec": c["duration_sec"],
+                        "llm_backend": c["llm_backend"],
+                        "analytics": dict(analytics) if analytics else None,
+                    }
+                )
+            out.append(
+                {
+                    "id": s["id"],
+                    "slot_key": s["slot_key"],
+                    "scheduled_for": s["scheduled_for"],
+                    "status": s["status"],
+                    "trend_topic": s["trend_topic"],
+                    "winner_candidate_id": s["winner_candidate_id"],
+                    "youtube_video_id": s["youtube_video_id"],
+                    "youtube_url": s["youtube_url"],
+                    "tiktok_publish_id": s["tiktok_publish_id"],
+                    "tiktok_status": s["tiktok_status"] or "pending",
+                    "tiktok_url": s["tiktok_url"],
+                    "tiktok_error": s["tiktok_error"],
+                    "tiktok_caption": s["tiktok_caption"],
+                    "created_at": s["created_at"],
+                    "candidates": cand_list,
+                }
+            )
+    return out
+
+
+@app.post("/api/slots/generate")
+def api_generate_slot(req: GenerateRequest) -> Dict[str, Any]:
+    res = run_slot_pipeline(
+        custom_topic=req.custom_topic.strip() if req.custom_topic else None,
+        render_winner=req.render_winner,
+        auto_publish=False,
+    )
+    winner = res.get("rendered_winner") or {}
+    tt = res.get("tiktok_result") or {}
+    return {
+        "slot_id": res["tournament"]["slot_id"],
+        "winner_title": winner.get("title"),
+        "winner_video_url": _rel_media_url(winner.get("video_path")),
+        "duration_sec": winner.get("duration_sec"),
+        "tiktok": tt,
+    }
+
+
+@app.post("/api/slots/{slot_id}/override/{candidate_id}")
+def api_override_winner(slot_id: int, candidate_id: int) -> Dict[str, Any]:
+    try:
+        res = override_slot_winner(slot_id, candidate_id, render_now=True)
+        return {
+            "ok": True,
+            "winner_id": candidate_id,
+            "video_url": _rel_media_url(res.get("video_path")),
+            "duration_sec": res.get("duration_sec"),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/candidates/{candidate_id}/render")
+def api_render_candidate(candidate_id: int) -> Dict[str, Any]:
+    try:
+        res = render_candidate_by_id(candidate_id)
+        return {"ok": True, "video_url": _rel_media_url(res.get("video_path")), "duration_sec": res.get("duration_sec")}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/slots/{slot_id}/publish")
+def api_publish_slot(slot_id: int) -> Dict[str, Any]:
+    try:
+        return publish_slot_to_youtube(slot_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/slots/{slot_id}/publish-tiktok")
+def api_publish_slot_tiktok(slot_id: int) -> Dict[str, Any]:
+    try:
+        return publish_slot_to_tiktok(slot_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/tiktok/status")
+def api_tiktok_status() -> Dict[str, Any]:
+    init_db()
+    with get_conn() as conn:
+        logs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM tiktok_post_log ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+        ]
+    return {"status": TIKTOK.status(), "recent_logs": logs}
+
+
+@app.get("/api/tiktok/oauth/start")
+def api_tiktok_oauth_start():
+    try:
+        auth = TIKTOK.build_oauth_authorize_url()
+        return RedirectResponse(url=auth["url"])
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/tiktok/oauth/callback")
+def api_tiktok_oauth_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if error or not code or not state:
+        return RedirectResponse(url=f"/?tiktok_error={error or 'missing_code'}")
+    try:
+        TIKTOK.exchange_oauth_code(code=code, state=state)
+        return RedirectResponse(url="/?tiktok=connected")
+    except Exception as exc:
+        return RedirectResponse(url=f"/?tiktok_error={str(exc)[:120]}")
+
+
+@app.post("/api/tiktok/test-webhook")
+def api_tiktok_test_webhook() -> Dict[str, Any]:
+    try:
+        return TIKTOK.test_webhook()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/optimizer")
+def api_optimizer() -> Dict[str, Any]:
+    return get_optimizer_snapshot()
+
+
+@app.post("/api/optimizer/evolve")
+def api_optimizer_evolve(include_simulation: bool = True) -> Dict[str, Any]:
+    yt_sync = sync_live_youtube_analytics()
+    sim_res = simulate_audience_feedback_for_staged() if include_simulation else []
+    evo = run_evolution_cycle()
+    return {"youtube_sync": yt_sync, "simulated_benchmarked": len(sim_res), "evolution": evo}
+
+
+@app.post("/api/scheduler/toggle")
+def api_toggle_scheduler() -> Dict[str, Any]:
+    global _scheduler
+    if _scheduler and _scheduler.running:
+        _scheduler.shutdown(wait=False)
+        _scheduler = None
+        return {"running": False}
+    _scheduler = create_scheduler()
+    _scheduler.start()
+    return {"running": True, "jobs": len(_scheduler.get_jobs())}
+
+
+@app.post("/api/settings")
+def api_update_settings(upd: SettingsUpdate) -> Dict[str, Any]:
+    for field, val in upd.model_dump(exclude_none=True).items():
+        set_runtime_setting(field, str(val).strip())
+    return {
+        "ok": True,
+        "llm": ROUTER.probe_backends(),
+        "tiktok": TIKTOK.status(),
+        "publish_mode": get_runtime_setting("publish_mode", SETTINGS.publish_mode),
+    }
+
+
+def run_dashboard() -> None:
+    uvicorn.run(
+        "src.dashboard:app",
+        host=SETTINGS.dashboard_host,
+        port=SETTINGS.dashboard_port,
+        reload=False,
+    )
+
+
+if __name__ == "__main__":
+    run_dashboard()
