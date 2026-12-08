@@ -178,17 +178,25 @@ class TikTokClient:
             scopes = "user.info.basic,video.upload"
 
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        OAUTH_STATE_FILE.write_text(
-            json.dumps(
-                {
-                    "state": state,
-                    "code_verifier": code_verifier,
-                    "redirect_uri": redir,
-                    "created_at": int(time.time()),
-                }
-            ),
-            encoding="utf-8",
-        )
+        store: Dict[str, Any] = {}
+        if OAUTH_STATE_FILE.exists():
+            try:
+                existing = json.loads(OAUTH_STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and "states" in existing:
+                    store = existing["states"]
+                elif isinstance(existing, dict) and "state" in existing:
+                    store = {existing["state"]: existing}
+            except Exception:
+                store = {}
+        # Keep only the 10 most recent OAuth states so opening multiple tabs never invalidates an active flow
+        store[state] = {
+            "state": state,
+            "code_verifier": code_verifier,
+            "redirect_uri": redir,
+            "created_at": int(time.time()),
+        }
+        recent_items = sorted(store.items(), key=lambda kv: kv[1].get("created_at", 0))[-10:]
+        OAUTH_STATE_FILE.write_text(json.dumps({"states": dict(recent_items)}), encoding="utf-8")
 
         params = {
             "client_key": cfg["client_key"],
@@ -205,8 +213,14 @@ class TikTokClient:
         cfg = self.get_config()
         if not OAUTH_STATE_FILE.exists():
             raise ValueError("Missing OAuth state — start authorization again.")
-        saved = json.loads(OAUTH_STATE_FILE.read_text(encoding="utf-8"))
-        if saved.get("state") != state:
+        saved_raw = json.loads(OAUTH_STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(saved_raw, dict) and "states" in saved_raw:
+            saved = saved_raw["states"].get(state)
+        elif isinstance(saved_raw, dict) and saved_raw.get("state") == state:
+            saved = saved_raw
+        else:
+            saved = None
+        if not saved:
             raise ValueError("Invalid OAuth state mismatch.")
 
         payload = {
@@ -230,7 +244,11 @@ class TikTokClient:
 
         saved_tok = self._save_token(body)
         try:
-            OAUTH_STATE_FILE.unlink(missing_ok=True)
+            if isinstance(saved_raw, dict) and "states" in saved_raw:
+                saved_raw["states"].pop(state, None)
+                OAUTH_STATE_FILE.write_text(json.dumps(saved_raw), encoding="utf-8")
+            else:
+                OAUTH_STATE_FILE.unlink(missing_ok=True)
         except Exception:
             pass
         return {
