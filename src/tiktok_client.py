@@ -168,9 +168,10 @@ class TikTokClient:
 
         redir = redirect_uri or cfg["redirect_uri"]
         state = secrets.token_urlsafe(24)
-        code_verifier = secrets.token_urlsafe(64)
-        digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
-        code_challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        # TikTok Desktop Login Kit explicitly requires lowercase HEX SHA-256 (not Base64URL) for code_challenge
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        code_verifier = "".join(secrets.choice(alphabet) for _ in range(64))
+        code_challenge = hashlib.sha256(code_verifier.encode("ascii")).hexdigest()
 
         scopes = "user.info.basic,video.publish,video.upload"
         if cfg["post_mode"] == "inbox":
