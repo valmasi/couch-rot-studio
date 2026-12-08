@@ -422,40 +422,61 @@ class TikTokClient:
             except Exception:
                 pass
 
-            init_url = TIKTOK_DIRECT_INIT_URL
-            init_payload: Dict[str, Any] = {
-                "post_info": {
-                    "title": caption,
-                    "privacy_level": effective_privacy,
-                    "disable_comment": False,
-                    "disable_duet": False,
-                    "disable_stitch": False,
-                    "video_cover_timestamp_ms": 1500,
-                },
-                "source_info": {
-                    "source": "FILE_UPLOAD",
-                    "video_size": video_size,
-                    "chunk_size": chunk_size,
-                    "total_chunk_count": total_chunks,
-                },
-            }
-        else:
-            init_url = TIKTOK_INBOX_INIT_URL
-            init_payload = {
-                "source_info": {
-                    "source": "FILE_UPLOAD",
-                    "video_size": video_size,
-                    "chunk_size": chunk_size,
-                    "total_chunk_count": total_chunks,
+        def _do_init(target_mode: str, target_privacy: str) -> Tuple[httpx.Response, Dict[str, Any]]:
+            if target_mode == "direct":
+                url = TIKTOK_DIRECT_INIT_URL
+                payload: Dict[str, Any] = {
+                    "post_info": {
+                        "title": caption,
+                        "privacy_level": target_privacy,
+                        "disable_comment": False,
+                        "disable_duet": False,
+                        "disable_stitch": False,
+                        "video_cover_timestamp_ms": 1500,
+                    },
+                    "source_info": {
+                        "source": "FILE_UPLOAD",
+                        "video_size": video_size,
+                        "chunk_size": chunk_size,
+                        "total_chunk_count": total_chunks,
+                    },
                 }
-            }
+            else:
+                url = TIKTOK_INBOX_INIT_URL
+                payload = {
+                    "source_info": {
+                        "source": "FILE_UPLOAD",
+                        "video_size": video_size,
+                        "chunk_size": chunk_size,
+                        "total_chunk_count": total_chunks,
+                    }
+                }
+            r = httpx.post(url, headers=auth_headers, json=payload, timeout=30.0)
+            try:
+                b = r.json()
+            except Exception:
+                b = {"error": {"code": f"http_{r.status_code}", "message": r.text[:200]}}
+            return r, b
 
-        init_resp = httpx.post(init_url, headers=auth_headers, json=init_payload, timeout=30.0)
-        init_resp.raise_for_status()
-        init_body = init_resp.json()
+        effective_mode = mode
+        init_resp, init_body = _do_init(effective_mode, effective_privacy)
         err = init_body.get("error", {})
-        if err.get("code") not in (None, "", "ok"):
+
+        # Unaudited/sandbox TikTok apps: gracefully fall back PUBLIC -> SELF_ONLY -> Inbox Draft so uploads never die
+        if effective_mode == "direct" and err.get("code") == "unaudited_client_can_only_post_to_private_accounts":
+            if effective_privacy != "SELF_ONLY":
+                effective_privacy = "SELF_ONLY"
+                init_resp, init_body = _do_init("direct", "SELF_ONLY")
+                err = init_body.get("error", {})
+            if err.get("code") == "unaudited_client_can_only_post_to_private_accounts":
+                effective_mode = "inbox"
+                init_resp, init_body = _do_init("inbox", "SELF_ONLY")
+                err = init_body.get("error", {})
+
+        if init_resp.status_code >= 400 or err.get("code") not in (None, "", "ok"):
             raise RuntimeError(f"TikTok init failed ({err.get('code')}): {err.get('message')}")
+
+        mode = effective_mode
 
         init_data = init_body.get("data", {})
         publish_id = init_data["publish_id"]
