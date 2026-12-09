@@ -26,10 +26,10 @@ DEFAULT_MOUTH_ANCHORS: Dict[str, Tuple[float, float]] = {
 # Calibrated eye blink anchors: (left_x_frac, right_x_frac, y_frac, rx_px, ry_px)
 DEFAULT_EYE_ANCHORS: Dict[str, Tuple[float, float, float, int, int]] = {
     "JAX": (0.535, 0.725, 0.365, 22, 11),
-    "MILO": (0.505, 0.720, 0.375, 20, 9),
-    "ZOE": (0.205, 0.415, 0.372, 22, 11),
+    "MILO": (0.505, 0.720, 0.352, 21, 10),
+    "ZOE": (0.212, 0.412, 0.372, 18, 10),
     "JAX_BAND": (0.440, 0.528, 0.190, 12, 6),
-    "MILO_BAND": (0.380, 0.492, 0.218, 12, 6),
+    "MILO_BAND": (0.418, 0.538, 0.207, 13, 6),
     "ZOE_BAND": (0.422, 0.562, 0.225, 13, 6),
 }
 

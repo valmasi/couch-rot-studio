@@ -13,6 +13,14 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
+from .character_animator import (
+    RIG_JOINTS,
+    composite_character_with_neocel_rim,
+    draw_expressive_brows_and_glint,
+    draw_viseme_mouth,
+    simulate_cast_performance,
+    warp_character_puppet_mesh,
+)
 from .config import CAST, OUTPUT_DIR, SPRITES_DIR
 from .music_engine import GIG_SETS, build_band_gig_audio_track
 from .sprite_prep import prepare_all_sprites
@@ -173,6 +181,19 @@ def _draw_emotion_fx(
         f_mini = _load_font(42, bold=True)
         jit = ((frame_idx % 3) - 1) * 4
         _draw_outlined_text(d, (cx + jit, y0 + 18), "?!", f_mini, (255, 80, 110), stroke=5)
+
+    elif emotion == "smug":
+        # Crisp 4-point comic charisma sparkle near upper cheek/temple
+        sx, sy = x1 - 58, y0 + 96
+        arm = 11 + int(4 * math.sin(frame_idx * 0.45))
+        waist = 3
+        pts = [
+            (sx, sy - arm), (sx + waist, sy - waist),
+            (sx + arm, sy), (sx + waist, sy + waist),
+            (sx, sy + arm), (sx - waist, sy + waist),
+            (sx - arm, sy), (sx - waist, sy - waist),
+        ]
+        d.polygon(pts, fill=(*color_rgb, 240), outline=(255, 255, 255, 255))
 
 
 def _draw_cutaway_card(
@@ -405,7 +426,10 @@ def render_short_video(
 ) -> Dict[str, Any]:
     """Render a complete 1080x1920 30fps animated YouTube/TikTok Short MP4 + Thumbnail (-14 LUFS broadcast audio)."""
     rig_meta = prepare_all_sprites(force=False)
-    if "eye_anchor" not in rig_meta.get("JAX", {}):
+    if (
+        "eye_anchor" not in rig_meta.get("JAX", {})
+        or round(float(rig_meta.get("MILO", {}).get("eye_anchor", [0, 0, 0])[2]), 3) != 0.352
+    ):
         rig_meta = prepare_all_sprites(force=True)
     out_dir = output_dir or (OUTPUT_DIR / f"candidate_{candidate.get('id', 'pilot')}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -450,32 +474,35 @@ def render_short_video(
     sprites_bright: Dict[str, Image.Image] = {}
     sprites_dim: Dict[str, Image.Image] = {}
     char_rig: Dict[str, dict] = {}
+    rig_keys: Dict[str, str] = {}
     for k in CAST:
         meta_key = f"{k}_BAND" if (is_band_gig and f"{k}_BAND" in rig_meta) else k
+        rig_keys[k] = meta_key
         char_rig[k] = rig_meta[meta_key]
         sp = Image.open(rig_meta[meta_key]["sprite_path"]).convert("RGBA")
         sprites_bright[k] = sp
         rgb = sp.convert("RGB")
-        dim_rgb = ImageEnhance.Brightness(rgb).enhance(0.84 if is_band_gig else 0.76)
+        dim_rgb = ImageEnhance.Brightness(rgb).enhance(0.86 if is_band_gig else 0.80)
         r, g, b = dim_rgb.split()
         sprites_dim[k] = Image.merge("RGBA", (r, g, b, sp.split()[3]))
 
-    # Pre-build blinked sprite variants + idle scaled cache for 2x+ faster frame compositing!
+    # Pre-build blinked sprite variants with character-specific blink durations
     sprites_blink_bright: Dict[str, Image.Image] = {}
     sprites_blink_dim: Dict[str, Image.Image] = {}
-    idle_scaled_cache: Dict[str, Image.Image] = {}
     for k in CAST:
         ea = char_rig[k].get("eye_anchor")
         s_rgb = tuple(char_rig[k]["skin_rgb"])
         sprites_blink_bright[k] = _draw_cartoon_blink(sprites_bright[k], ea, s_rgb) if ea else sprites_bright[k]
         sprites_blink_dim[k] = _draw_cartoon_blink(sprites_dim[k], ea, s_rgb) if ea else sprites_dim[k]
-        if not is_band_gig:
-            sp0 = sprites_dim[k]
-            idle_scaled_cache[k] = sp0.resize((int(sp0.width * 0.84), int(sp0.height * 0.84)), Image.Resampling.BILINEAR)
 
-    blink_periods = {"JAX": (103, 17), "MILO": (127, 49), "ZOE": (113, 83)}
+    # Personality-tuned blink cadence: (period_frames, phase_offset, closed_duration_frames)
+    blink_periods = {
+        "JAX": (97, 17, 3),    # Snappy wired blink
+        "MILO": (139, 49, 5),  # Slow deadpan unimpressed blink
+        "ZOE": (113, 83, 4),   # Smooth natural blink
+    }
 
-    # Stage positions: put the set's frontman center-stage on Band Gigs so each gig feels unique!
+    # Stage positions: put the set's frontman center-stage on Band Gigs; seat grounded into cushions on Couch!
     if is_band_gig:
         frontman = gig_cfg["frontman"]
         if frontman == "JAX":
@@ -486,10 +513,23 @@ def render_short_video(
             seat_centers = {"JAX": (215, 965), "ZOE": (540, 950), "MILO": (865, 965)}
     else:
         seat_centers = {
-            "JAX": (235, 935),
-            "MILO": (540, 915),
-            "ZOE": (845, 935),
+            "JAX": (235, 948),
+            "MILO": (540, 928),
+            "ZOE": (845, 948),
         }
+
+    # Pre-simulate 30fps Neo-Cel 2.5D spring physics, unique personalities, listener reactions & 6-viseme lip-sync!
+    cast_trajectories = simulate_cast_performance(
+        placed_lines=placed_lines,
+        sfx_events=sfx_events,
+        envelopes=envelopes,
+        beat_pulse=beat_pulse,
+        seat_centers=seat_centers,
+        total_frames=total_frames,
+        fps=fps,
+        is_band_gig=is_band_gig,
+        gig_bpm=float(gig_cfg.get("bpm", 120.0)),
+    )
 
     # Fonts
     font_sub = _load_font(62, bold=True)
@@ -499,11 +539,11 @@ def render_short_video(
     font_brand = _load_font(28, bold=True)
     font_hook = _load_font(38, bold=True)
 
-    # Pre-plan camera director shots per line (alternate wide couch & speaker punch-in close-ups!)
-    # Returns (zoom, focus_x, focus_y)
-    cam_zoom = 1.0
-    cam_fx = W / 2.0
-    cam_fy = H / 2.0
+    # Damped spring camera director state: (pos, vel)
+    cam_zoom, cam_vz = 1.0, 0.0
+    cam_fx, cam_vx = W / 2.0, 0.0
+    cam_fy, cam_vy = H / 2.0, 0.0
+    dt_cam = 1.0 / float(fps)
 
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     cmd = [
@@ -586,10 +626,16 @@ def render_short_video(
                 target_fx = W / 2.0
                 target_fy = H / 2.0
 
-            # Smooth camera interpolation
-            cam_zoom += (target_zoom - cam_zoom) * 0.18
-            cam_fx += (target_fx - cam_fx) * 0.18
-            cam_fy += (target_fy - cam_fy) * 0.18
+            # Second-order damped spring camera interpolation (organic cinematic follow with subtle momentum)
+            az = 68.0 * (target_zoom - cam_zoom) - 14.5 * cam_vz
+            ax = 62.0 * (target_fx - cam_fx) - 14.0 * cam_vx
+            ay = 62.0 * (target_fy - cam_fy) - 14.0 * cam_vy
+            cam_vz += az * dt_cam
+            cam_vx += ax * dt_cam
+            cam_vy += ay * dt_cam
+            cam_zoom = max(1.0, min(1.32, cam_zoom + cam_vz * dt_cam))
+            cam_fx += cam_vx * dt_cam
+            cam_fy += cam_vy * dt_cam
 
             # Impact camera shake on boom / sting / scratch SFX
             shake_x, shake_y = 0, 0
@@ -619,62 +665,73 @@ def render_short_video(
                     draw_order.append(active_spk)
 
             for spk in draw_order:
-                is_speaking = (active_spk == "ALL") or (spk == active_spk)
-                amp = envelopes[spk][f] if f < len(envelopes[spk]) else 0.0
-                period, phase_off = blink_periods[spk]
-                is_blinking = ((f + phase_off) % period) < 3 and active_emo not in {"shocked", "angry"}
+                pose = cast_trajectories[spk][f]
+                is_speaking = pose["is_speaking"]
+                amp = pose["amp"]
+                period, phase_off, blink_len = blink_periods[spk]
+                is_blinking = ((f + phase_off) % period) < blink_len and pose["brow_mood"] not in {"shocked", "angry"}
 
                 if is_blinking:
                     base_sp = sprites_blink_bright[spk] if is_speaking else sprites_blink_dim[spk]
                 else:
                     base_sp = sprites_bright[spk] if is_speaking else sprites_dim[spk]
+
                 meta = char_rig[spk]
+                r_key = rig_keys[spk]
                 m_scale = float(meta.get("mouth_scale", 1.0))
+                skin_rgb = tuple(meta["skin_rgb"])
 
-                if not is_band_gig and not is_speaking and not is_blinking and amp <= 0.07 and spk in idle_scaled_cache:
-                    sp_resized = idle_scaled_cache[spk]
-                else:
-                    # Animated open mouth when talking or singing (all 3 sing together on ALL chorus!)
-                    if amp > 0.07:
-                        mx = int(base_sp.width * meta["mouth_frac"][0])
-                        my = int(base_sp.height * meta["mouth_frac"][1])
-                        emo_for_spk = active_emo if is_speaking else "neutral"
-                        sp = _draw_cartoon_mouth(
-                            base_sp, (mx, my), tuple(meta["skin_rgb"]), amp, emo_for_spk, mouth_scale=m_scale
-                        )
-                    else:
-                        sp = base_sp
+                # 1. 6-Viseme Phoneme Lip-Sync + Active Listener Smirk/Gasp Micro-Expressions
+                mx = int(base_sp.width * meta["mouth_frac"][0])
+                my = int(base_sp.height * meta["mouth_frac"][1])
+                emo_for_spk = active_emo if is_speaking else "neutral"
+                sp_face = draw_viseme_mouth(
+                    base_sp,
+                    (mx, my),
+                    skin_rgb,
+                    amp,
+                    pose["viseme"],
+                    emo_for_spk,
+                    mouth_scale=m_scale,
+                )
 
-                    # Bounce + beat-locked rockstar headbang/groove on Band Gigs!
-                    if is_band_gig:
-                        base_scale = (0.93 + amp * 0.05 + beat_val * 0.025) if is_speaking else (0.86 + beat_val * 0.02)
-                        stretch_y = 1.0 + amp * 0.035 + beat_val * 0.022
-                    else:
-                        base_scale = 0.84 if not is_speaking else (0.94 + amp * 0.055)
-                        stretch_y = 1.0 + (amp * 0.045 if is_speaking else 0.01 * math.sin(t_sec * 2.3 + hash(spk) % 5))
-                    stretch_x = 1.0 / (stretch_y ** 0.45)
+                # 2. Dynamic Cel-Shaded Eyebrows, Eyelids & Milo's Signature Comic Glasses Glint
+                sp_face = draw_expressive_brows_and_glint(
+                    sp_face,
+                    meta.get("eye_anchor"),
+                    skin_rgb,
+                    pose["brow_mood"],
+                    pose["glint_prog"],
+                    has_glasses=bool(RIG_JOINTS.get(r_key, {}).get("has_glasses")),
+                    is_blinking=is_blinking,
+                )
 
-                    sw = max(10, int(sp.width * base_scale * stretch_x))
-                    sh = max(10, int(sp.height * base_scale * stretch_y))
-                    sp_resized = sp.resize((sw, sh), Image.Resampling.BILINEAR)
-
-                    # Energetic instrument rock sway on Band Gigs + speaking tilt
-                    if is_band_gig:
-                        rock_sway = math.sin(t_sec * (gig_cfg["bpm"] / 60.0) * math.pi + hash(spk) % 3) * (3.4 if is_all_chorus else 2.1)
-                        sp_resized = sp_resized.rotate(rock_sway, resample=Image.Resampling.BILINEAR, expand=True)
-                    elif is_speaking and amp > 0.15:
-                        tilt = math.sin(f * 0.55) * (3.2 if active_emo in {"unhinged", "angry"} else 1.8) * amp
-                        sp_resized = sp_resized.rotate(tilt, resample=Image.Resampling.BILINEAR, expand=True)
+                # 3. 48-Quad (6x8) 2.5D Puppet Mesh Deformation (planted hips, breathing chest,
+                #    independent neck-hinged head tilt/nod/yaw, hair whip & Band Gig instrument strumming!)
+                base_scale = float(pose["scale"])
+                warped = warp_character_puppet_mesh(sp_face, r_key, pose, base_scale)
 
                 cx, cy = seat_centers[spk]
                 if is_band_gig:
-                    bob_y = int(-amp * 20 - beat_val * 18) if is_speaking else int(-beat_val * 13)
+                    bob_y = int(-amp * 6 - beat_val * 10) if is_speaking else int(-beat_val * 7)
                 else:
-                    bob_y = int(-amp * 24) if is_speaking else int(math.sin(t_sec * 2.1 + cx) * 4)
-                px = cx - sp_resized.width // 2
-                py = cy - sp_resized.height // 2 + bob_y
+                    # Hips stay grounded into the couch cushions (no floating cut-off torsos!)
+                    bob_y = int(-amp * 3) if is_speaking else 0
 
-                stage.alpha_composite(sp_resized, dest=(px, py))
+                px = cx - warped.width // 2
+                py = cy - warped.height // 2 + bob_y
+
+                # 4. Neo-Cel Audio-Reactive Colored Rim-Light Halo + Comic Depth Pop Composite
+                rim_rgb = (250, 204, 21) if (is_band_gig and active_spk == "ALL") else CAST[spk]["color_rgb"]
+                composite_character_with_neocel_rim(
+                    stage=stage,
+                    warped_sprite=warped,
+                    dest_xy=(px, py),
+                    accent_rgb=rim_rgb,
+                    is_speaking=is_speaking,
+                    amp=amp,
+                    seat_x=cx,
+                )
 
                 # Floating musical notes above active singers during Band Gigs!
                 if is_band_gig and is_speaking and amp > 0.12:
@@ -682,19 +739,27 @@ def render_short_video(
                     note_f = _load_font(42, bold=True)
                     note_dy = (f * 4 + cx) % 44
                     note_txt = "♫" if (f // 8 + cx) % 2 == 0 else "♪"
+                    lean_off = int(pose["lean_x"])
                     _draw_outlined_text(
                         nd,
-                        (cx + int(math.sin(f * 0.25 + cx) * 45), py + 28 - note_dy),
+                        (cx + lean_off + int(math.sin(f * 0.25 + cx) * 45), py + 44 - note_dy),
                         note_txt,
                         note_f,
                         CAST[spk]["color_rgb"],
                         stroke=4,
                     )
 
-                if is_speaking and not is_band_gig and active_emo in {"angry", "shocked", "laughing", "unhinged"}:
+                if is_speaking and not is_band_gig and active_emo in {"angry", "shocked", "laughing", "unhinged", "smug"}:
+                    pad_in = int(36 * base_scale)
+                    lean_off = int(pose["lean_x"] * base_scale)
                     _draw_emotion_fx(
                         stage,
-                        (px, py, px + sp_resized.width, py + sp_resized.height),
+                        (
+                            px + pad_in + lean_off,
+                            py + pad_in,
+                            px + warped.width - pad_in + lean_off,
+                            py + warped.height - pad_in,
+                        ),
                         active_emo,
                         f,
                         CAST[spk]["color_rgb"],
