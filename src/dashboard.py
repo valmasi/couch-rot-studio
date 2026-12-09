@@ -43,6 +43,7 @@ from .pipeline import (
 from .scheduler import create_scheduler
 from .sprite_prep import prepare_all_sprites
 from .tiktok_client import TIKTOK
+from .tts_engine import KOKORO_MODEL_PATH
 from .youtube_client import YOUTUBE
 
 app = FastAPI(title="COUCH ROT Studio — Autonomous Dark Comedy Shorts Factory")
@@ -148,6 +149,7 @@ def api_overview() -> Dict[str, Any]:
             "rendered_videos": rendered_count,
         },
         "llm": ROUTER.probe_backends(),
+        "voice_engine": "Kokoro-82M Human ONNX (Local $0)" if KOKORO_MODEL_PATH.exists() else "Edge Multilingual HD",
         "youtube": YOUTUBE.status(),
         "tiktok": TIKTOK.status(),
         "costs": get_cost_summary(),
@@ -200,6 +202,9 @@ def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
                         "thumbnail_url": _rel_media_url(c["thumbnail_path"]),
                         "duration_sec": c["duration_sec"],
                         "llm_backend": c["llm_backend"],
+                        "voice_score": c["voice_score"],
+                        "voice_passed": bool(c["voice_passed"]) if c["voice_score"] is not None else None,
+                        "voice_report": json.loads(c["voice_report_json"]) if c["voice_report_json"] else None,
                         "analytics": dict(analytics) if analytics else None,
                     }
                 )

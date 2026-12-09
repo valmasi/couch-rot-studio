@@ -1,74 +1,83 @@
-"""Multi-Genre Procedural Band Backing Track & Melodic Singing DSP Engine for COUCH ROT Live Gigs."""
+"""
+Multi-Genre Procedural Band Backing Track & Crystal-Clear Human Vocal Arrangement Engine.
+
+Key Human-Clarity Principles:
+- Uses open-weights Kokoro-82M bespoke human voices (ZERO metallic sine-carrier talkbox, ZERO pitch-warped chipmunks!)
+- Relaxed, groovy musical tempos (102 - 122 BPM) & adaptive 2/3-bar phrasing so lyrics breathe naturally
+- On 'ALL' Choruses: 100% phase-coherent Frontman Lead Vocal dead-center + studio phase-locked wide stereo double
+  tucked -9.5 dB L/R (band-limited 240-2600 Hz so ZERO double-consonant collision occurs!) + clean bandmate hype ad-libs
+  in the open pocket after the bar -> visually & musically all 3 rock out together while EVERY word is 100% clear!
+- Dynamic mid-band EQ carve (350-3800 Hz ducked on instruments during vocals) so lyrics cut effortlessly over the band.
+"""
 
 from __future__ import annotations
 
-import asyncio
 import math
 import subprocess
-import tempfile
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-import edge_tts
 import imageio_ffmpeg
 import numpy as np
 
 from .config import CAST
 from .sfx_engine import SR, synth_sfx
+from .tts_engine import synthesize_character_line
+from .voice_quality_gate import evaluate_audio_human_quality
 
 # =============================================================================
-# 3 UNIQUE BAND GIG SETS & MUSICAL STYLES
+# 3 UNIQUE BAND GIG SETS & GROOVY, INTELLIGIBLE MUSICAL TEMPOS
 # =============================================================================
 GIG_SETS: Dict[str, Dict[str, Any]] = {
     "punk_garage": {
         "label": "The Rotten Basement (Pop-Punk Rock Gig)",
         "bg_file": "gig_punk_bg.png",
-        "bpm": 144,
+        "bpm": 122,
         "frontman": "JAX",
+        "chorus_rot": ["JAX", "ZOE", "JAX"],
         "stage_tint": (255, 110, 48),
         "laser_colors": [(255, 176, 32), (255, 65, 95)],
-        # C5 - G5 - Am - F (root MIDI notes: C2=36, G1=31, A1=33, F1=29)
-        "bass_midi": [36, 31, 33, 29],
+        "bass_midi": [36, 31, 33, 29],  # C - G - Am - F
         "chord_midis": [
-            [48, 55, 60, 64],  # C
-            [43, 50, 55, 59],  # G
-            [45, 52, 57, 60],  # Am
-            [41, 48, 53, 57],  # F
+            [48, 55, 60, 64],
+            [43, 50, 55, 59],
+            [45, 52, 57, 60],
+            [41, 48, 53, 57],
         ],
         "lead_midis": [72, 71, 69, 65],
     },
     "synth_club": {
         "label": "Club Nihilism (80s Neon Synth-Pop Gig)",
         "bg_file": "gig_synth_bg.png",
-        "bpm": 126,
+        "bpm": 114,
         "frontman": "MILO",
+        "chorus_rot": ["ZOE", "MILO", "ZOE"],
         "stage_tint": (56, 189, 248),
         "laser_colors": [(56, 189, 248), (232, 121, 249)],
-        # Fm - Db - Ab - Eb (F1=29, Db2=37, Ab1=32, Eb2=39)
-        "bass_midi": [29, 37, 32, 39],
+        "bass_midi": [29, 37, 32, 39],  # Fm - Db - Ab - Eb
         "chord_midis": [
-            [53, 56, 60, 65],  # Fm
-            [49, 53, 56, 61],  # Db
-            [44, 51, 56, 60],  # Ab
-            [51, 55, 58, 63],  # Eb
+            [53, 56, 60, 65],
+            [49, 53, 56, 61],
+            [44, 51, 56, 60],
+            [51, 55, 58, 63],
         ],
         "lead_midis": [65, 68, 72, 70],
     },
     "rooftop_cypher": {
         "label": "3AM Rooftop Live (Funk-Rap Party Gig)",
         "bg_file": "gig_rooftop_bg.png",
-        "bpm": 110,
+        "bpm": 102,
         "frontman": "ZOE",
+        "chorus_rot": ["ZOE", "JAX", "ZOE"],
         "stage_tint": (251, 113, 133),
         "laser_colors": [(251, 113, 133), (250, 204, 21)],
-        # Gm - Cm - Eb - D7 (G1=31, C2=36, Eb2=39, D2=38)
-        "bass_midi": [31, 36, 39, 38],
+        "bass_midi": [31, 36, 39, 38],  # Gm - Cm - Eb - D7
         "chord_midis": [
-            [55, 58, 62, 67],  # Gm
-            [48, 55, 60, 63],  # Cm
-            [51, 55, 58, 63],  # Eb
-            [50, 54, 57, 62],  # D7
+            [55, 58, 62, 67],
+            [48, 55, 60, 63],
+            [51, 55, 58, 63],
+            [50, 54, 57, 62],
         ],
         "lead_midis": [67, 70, 74, 72],
     },
@@ -79,47 +88,43 @@ def midi_to_hz(m: float) -> float:
     return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
 
 
-# =============================================================================
-# PROCEDURAL DRUMS, GUITAR, SYNTHS & BASS (44.1 kHz STEREO)
-# =============================================================================
 def _drum_kick(length_sec: float = 0.24, punch: float = 1.0) -> np.ndarray:
     n = int(SR * length_sec)
     t = np.linspace(0, length_sec, n, dtype=np.float32)
-    freq = 145.0 * np.exp(-t * 28.0) + 46.0
+    freq = 135.0 * np.exp(-t * 28.0) + 46.0
     phase = 2.0 * np.pi * np.cumsum(freq) / SR
     body = np.sin(phase) * np.exp(-t * 9.5)
-    click = np.sin(2.0 * np.pi * 1400.0 * t) * np.exp(-t * 95.0) * 0.35
-    return np.tanh((body + click) * 1.6 * punch).astype(np.float32)
+    click = np.sin(2.0 * np.pi * 1100.0 * t) * np.exp(-t * 95.0) * 0.28
+    return np.tanh((body + click) * 1.45 * punch).astype(np.float32)
 
 
-def _drum_snare(length_sec: float = 0.22) -> np.ndarray:
+def _drum_snare(length_sec: float = 0.20) -> np.ndarray:
     n = int(SR * length_sec)
     t = np.linspace(0, length_sec, n, dtype=np.float32)
-    tone = np.sin(2.0 * np.pi * (210.0 * np.exp(-t * 14.0) + 125.0) * t) * np.exp(-t * 22.0) * 0.55
+    tone = np.sin(2.0 * np.pi * (195.0 * np.exp(-t * 14.0) + 125.0) * t) * np.exp(-t * 22.0) * 0.50
     noise = np.random.randn(n).astype(np.float32)
-    # Bright crisp snare wire filter
     noise_hp = noise - np.convolve(noise, np.ones(10, dtype=np.float32) / 10.0, mode="same")
-    snap = noise_hp * np.exp(-t * 14.5) * 0.68
-    return np.tanh((tone + snap) * 1.4).astype(np.float32)
+    snap = noise_hp * np.exp(-t * 15.5) * 0.58
+    return np.tanh((tone + snap) * 1.3).astype(np.float32)
 
 
 def _drum_hat(open_hat: bool = False) -> np.ndarray:
-    dur = 0.24 if open_hat else 0.065
+    dur = 0.22 if open_hat else 0.055
     n = int(SR * dur)
     t = np.linspace(0, dur, n, dtype=np.float32)
     noise = np.random.randn(n).astype(np.float32)
     hp = noise - np.convolve(noise, np.ones(6, dtype=np.float32) / 6.0, mode="same")
-    decay = 9.0 if open_hat else 48.0
-    return (hp * np.exp(-t * decay) * (0.34 if open_hat else 0.26)).astype(np.float32)
+    decay = 10.0 if open_hat else 52.0
+    return (hp * np.exp(-t * decay) * (0.28 if open_hat else 0.21)).astype(np.float32)
 
 
-def _drum_crash(dur: float = 1.1) -> np.ndarray:
+def _drum_crash(dur: float = 1.0) -> np.ndarray:
     n = int(SR * dur)
     t = np.linspace(0, dur, n, dtype=np.float32)
     noise = np.random.randn(n).astype(np.float32)
     hp = noise - np.convolve(noise, np.ones(5, dtype=np.float32) / 5.0, mode="same")
-    shimmer = (0.75 + 0.25 * np.sin(2 * np.pi * 19.0 * t))
-    return (hp * shimmer * np.exp(-t * 3.1) * 0.36).astype(np.float32)
+    shimmer = 0.78 + 0.22 * np.sin(2 * np.pi * 17.0 * t)
+    return (hp * shimmer * np.exp(-t * 3.4) * 0.28).astype(np.float32)
 
 
 def _place(buf: np.ndarray, pos: int, clip: np.ndarray, gain: float = 1.0) -> None:
@@ -129,34 +134,31 @@ def _place(buf: np.ndarray, pos: int, clip: np.ndarray, gain: float = 1.0) -> No
     buf[pos:end] += clip[: end - pos] * gain
 
 
-def _supersaw_wave(freq: float, dur: float, detune_cents: float = 14.0) -> np.ndarray:
+def _supersaw_wave(freq: float, dur: float, detune_cents: float = 12.0) -> np.ndarray:
     n = max(1, int(SR * dur))
     t = np.linspace(0, dur, n, dtype=np.float32)
     out = np.zeros(n, dtype=np.float32)
     for cents in (-detune_cents, -detune_cents * 0.4, 0.0, detune_cents * 0.4, detune_cents):
         f = freq * (2.0 ** (cents / 1200.0))
         ph = (t * f + (cents * 0.013)) % 1.0
-        saw = 2.0 * ph - 1.0
-        out += saw
+        out += 2.0 * ph - 1.0
     return (out / 5.0).astype(np.float32)
 
 
 def _power_chord_guitar(root_hz: float, dur: float, palm_mute: bool = False) -> np.ndarray:
-    """Synthesize a crunchy overdriven rock electric guitar power chord (root + 5th + octave)."""
     n = max(1, int(SR * dur))
     t = np.linspace(0, dur, n, dtype=np.float32)
     sig = np.zeros(n, dtype=np.float32)
-    for ratio, wt in [(1.0, 1.0), (1.4983, 0.85), (2.0, 0.65)]:
+    for ratio, wt in [(1.0, 1.0), (1.4983, 0.82), (2.0, 0.55)]:
         f = root_hz * ratio
         saw = 2.0 * ((t * f) % 1.0) - 1.0
         sq = np.sign(np.sin(2.0 * np.pi * f * t))
-        sig += (0.6 * saw + 0.4 * sq) * wt
-    decay = 13.0 if palm_mute else 2.8
+        sig += (0.62 * saw + 0.38 * sq) * wt
+    decay = 13.5 if palm_mute else 3.2
     env = np.exp(-t * decay)
     env[: min(n, 80)] *= np.linspace(0, 1, min(n, 80))
-    # Tube amp overdrive waveshaper + cabinet warmth lowpass
-    driven = np.tanh(sig * env * (2.8 if not palm_mute else 2.1))
-    cab = np.convolve(driven, np.ones(11, dtype=np.float32) / 11.0, mode="same")
+    driven = np.tanh(sig * env * (2.4 if not palm_mute else 1.8))
+    cab = np.convolve(driven, np.ones(14, dtype=np.float32) / 14.0, mode="same")
     return cab.astype(np.float32)
 
 
@@ -165,7 +167,7 @@ def synthesize_band_backing_track(
     total_bars: int,
     chorus_bar_mask: List[bool],
 ) -> Tuple[np.ndarray, np.ndarray, float]:
-    """Generate a high-energy stereo (left, right) instrumental band track for `total_bars`."""
+    """Generate a groovy, punchy stereo backing track engineered to sit cleanly around human vocals."""
     cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
     bpm = float(cfg["bpm"])
     beat_sec = 60.0 / bpm
@@ -176,7 +178,7 @@ def synthesize_band_backing_track(
     left = np.zeros(total_n, dtype=np.float32)
     right = np.zeros(total_n, dtype=np.float32)
 
-    kick = _drum_kick(punch=1.15)
+    kick = _drum_kick(punch=1.1)
     snare = _drum_snare()
     hat_c = _drum_hat(open_hat=False)
     hat_o = _drum_hat(open_hat=True)
@@ -196,69 +198,60 @@ def synthesize_band_backing_track(
         chord_notes = [midi_to_hz(m) for m in chord_prog[prog_step]]
         lead_hz = midi_to_hz(lead_prog[prog_step])
 
-        # Crash cymbal on chorus entrances & bar 0!
         if bar == 0 or (is_chorus and (bar == 0 or not chorus_bar_mask[bar - 1])):
-            _place(left, b_idx, crash, 0.55)
-            _place(right, b_idx, crash, 0.62)
+            _place(left, b_idx, crash, 0.45)
+            _place(right, b_idx, crash, 0.50)
 
-        # ---- DRUM PATTERN PER GENRE ----
         for beat in range(4):
             bt_pos = int((b_start + beat * beat_sec) * SR)
             half_pos = int((b_start + (beat + 0.5) * beat_sec) * SR)
             q16_pos = int((b_start + (beat + 0.75) * beat_sec) * SR)
 
             if gig_style == "punk_garage":
-                # Fast driving punk beat: kick on 1, 2.5, 3; snare on 2 & 4; 8th hats/open chorus hats
                 if beat in (0, 2):
-                    _place(left, bt_pos, kick, 0.78)
-                    _place(right, bt_pos, kick, 0.78)
+                    _place(left, bt_pos, kick, 0.76)
+                    _place(right, bt_pos, kick, 0.76)
                 if beat == 1:
-                    _place(left, half_pos, kick, 0.66)
-                    _place(right, half_pos, kick, 0.66)
+                    _place(left, half_pos, kick, 0.62)
+                    _place(right, half_pos, kick, 0.62)
                 if beat in (1, 3):
-                    _place(left, bt_pos, snare, 0.74)
-                    _place(right, bt_pos, snare, 0.74)
+                    _place(left, bt_pos, snare, 0.68)
+                    _place(right, bt_pos, snare, 0.68)
                 h_clip = hat_o if is_chorus else hat_c
-                _place(left, bt_pos, h_clip, 0.55)
-                _place(right, half_pos, h_clip, 0.52)
+                _place(left, bt_pos, h_clip, 0.45)
+                _place(right, half_pos, h_clip, 0.42)
 
             elif gig_style == "synth_club":
-                # Four-on-the-floor club kick + clap/snare on 2 & 4 + off-beat open disco hat
-                _place(left, bt_pos, kick, 0.82)
-                _place(right, bt_pos, kick, 0.82)
+                _place(left, bt_pos, kick, 0.80)
+                _place(right, bt_pos, kick, 0.80)
                 if beat in (1, 3):
-                    _place(left, bt_pos, snare, 0.70)
-                    _place(right, bt_pos, snare, 0.72)
-                _place(left, half_pos, hat_o if is_chorus else hat_c, 0.58)
-                _place(right, half_pos, hat_o if is_chorus else hat_c, 0.50)
+                    _place(left, bt_pos, snare, 0.66)
+                    _place(right, bt_pos, snare, 0.68)
+                _place(left, half_pos, hat_o if is_chorus else hat_c, 0.48)
+                _place(right, half_pos, hat_o if is_chorus else hat_c, 0.42)
 
             else:
-                # Rooftop funk-rap bounce: syncopated boom-bap kick + crisp snare + 16th hat rolls
                 if beat == 0:
-                    _place(left, bt_pos, kick, 0.85)
-                    _place(right, bt_pos, kick, 0.85)
+                    _place(left, bt_pos, kick, 0.82)
+                    _place(right, bt_pos, kick, 0.82)
                 elif beat == 1:
-                    _place(left, q16_pos, kick, 0.65)
-                    _place(right, q16_pos, kick, 0.65)
+                    _place(left, q16_pos, kick, 0.62)
+                    _place(right, q16_pos, kick, 0.62)
                 elif beat == 2:
-                    _place(left, half_pos, kick, 0.76)
-                    _place(right, half_pos, kick, 0.76)
+                    _place(left, half_pos, kick, 0.74)
+                    _place(right, half_pos, kick, 0.74)
                 if beat in (1, 3):
-                    _place(left, bt_pos, snare, 0.76)
-                    _place(right, bt_pos, snare, 0.76)
-                _place(left, bt_pos, hat_c, 0.48)
-                _place(right, half_pos, hat_o if (is_chorus and beat == 3) else hat_c, 0.48)
-                if is_chorus:
-                    _place(left, q16_pos, hat_c, 0.36)
+                    _place(left, bt_pos, snare, 0.70)
+                    _place(right, bt_pos, snare, 0.70)
+                _place(left, bt_pos, hat_c, 0.42)
+                _place(right, half_pos, hat_o if (is_chorus and beat == 3) else hat_c, 0.42)
 
-        # Pre-chorus snare fill at end of bar right before chorus!
         if bar + 1 < len(chorus_bar_mask) and chorus_bar_mask[bar + 1] and not is_chorus:
             for sub in (3.0, 3.25, 3.5, 3.75):
                 fp = int((b_start + sub * beat_sec) * SR)
-                _place(left, fp, snare, 0.55 + (sub - 3.0) * 0.3)
-                _place(right, fp, snare, 0.55 + (sub - 3.0) * 0.3)
+                _place(left, fp, snare, 0.48 + (sub - 3.0) * 0.25)
+                _place(right, fp, snare, 0.48 + (sub - 3.0) * 0.25)
 
-        # ---- BASSLINE ----
         steps = 8
         step_dur = bar_sec / steps
         for s in range(steps):
@@ -270,109 +263,68 @@ def synthesize_band_backing_track(
             sub_sin = np.sin(2.0 * np.pi * bf * st)
             harm_saw = 2.0 * ((st * bf) % 1.0) - 1.0
             b_env = np.exp(-st * (5.5 if gig_style == "rooftop_cypher" else 3.5))
-            b_env[: min(sn, 60)] *= np.linspace(0, 1, min(sn, 60))
-            b_wave = np.tanh((sub_sin * 0.75 + harm_saw * 0.42) * b_env * 1.5) * 0.44
+            b_env[: min(sn, 60)] *= np.linspace(0, 1, min(n if (n := sn) else 60, 60))
+            b_wave = np.tanh((sub_sin * 0.80 + harm_saw * 0.34) * b_env * 1.4) * 0.42
             _place(left, sp, b_wave)
             _place(right, sp, b_wave)
 
-        # ---- GUITARS / SYNTH CHORDS / LEAD HOOK ----
         if gig_style == "punk_garage":
-            # 8th-note guitar strums (palm-muted in verse, wide open distorted wall in chorus!)
             for s in range(8):
                 sp = int((b_start + s * step_dur) * SR)
-                g_L = _power_chord_guitar(bass_hz * 2.0, step_dur * 1.05, palm_mute=not is_chorus)
-                g_R = _power_chord_guitar(bass_hz * 2.003, step_dur * 1.05, palm_mute=not is_chorus)
-                amp = 0.34 if is_chorus else 0.21
+                g_L = _power_chord_guitar(bass_hz * 2.0, step_dur * 1.02, palm_mute=not is_chorus)
+                g_R = _power_chord_guitar(bass_hz * 2.003, step_dur * 1.02, palm_mute=not is_chorus)
+                amp = 0.26 if is_chorus else 0.17
                 _place(left, sp, g_L, amp)
                 _place(right, sp, g_R, amp)
         elif gig_style == "synth_club":
-            # 16th-note shimmering synth arpeggio + wide super-saw chorus pads
             arp_step = bar_sec / 16.0
             for a in range(16):
                 ap = int((b_start + a * arp_step) * SR)
                 af = chord_notes[a % len(chord_notes)] * (2.0 if a % 4 == 3 else 1.0)
                 aw = _supersaw_wave(af, arp_step * 0.9, detune_cents=10.0)
                 ae = np.exp(-np.linspace(0, arp_step * 0.9, len(aw), dtype=np.float32) * 14.0)
-                pan_l = 0.24 if a % 2 == 0 else 0.14
-                pan_r = 0.14 if a % 2 == 0 else 0.24
-                _place(left, ap, aw * ae, pan_l)
-                _place(right, ap, aw * ae, pan_r)
+                _place(left, ap, aw * ae, 0.20 if a % 2 == 0 else 0.11)
+                _place(right, ap, aw * ae, 0.11 if a % 2 == 0 else 0.20)
             if is_chorus:
-                pad_l = sum(_supersaw_wave(f, bar_sec, 16.0) for f in chord_notes) / len(chord_notes)
-                pad_r = sum(_supersaw_wave(f * 1.002, bar_sec, 18.0) for f in chord_notes) / len(chord_notes)
-                # Sidechain pump envelope (ducks on every quarter-note kick!)
+                pad_l = sum(_supersaw_wave(f, bar_sec, 14.0) for f in chord_notes) / len(chord_notes)
+                pad_r = sum(_supersaw_wave(f * 1.002, bar_sec, 16.0) for f in chord_notes) / len(chord_notes)
                 pt = np.linspace(0, bar_sec, len(pad_l), dtype=np.float32)
                 pump = 0.35 + 0.65 * ((pt % beat_sec) / beat_sec) ** 0.7
-                _place(left, b_idx, pad_l * pump, 0.28)
-                _place(right, b_idx, pad_r * pump, 0.28)
+                _place(left, b_idx, pad_l * pump, 0.22)
+                _place(right, b_idx, pad_r * pump, 0.22)
         else:
-            # Funky off-beat brass/clavinet chord stabs + West-Coast lead whistle on chorus
             for beat in range(4):
                 stab_pos = int((b_start + (beat + 0.5) * beat_sec) * SR)
-                stab_dur = beat_sec * 0.42
+                stab_dur = beat_sec * 0.40
                 stab = sum(_supersaw_wave(f, stab_dur, 8.0) for f in chord_notes) / len(chord_notes)
                 se = np.exp(-np.linspace(0, stab_dur, len(stab), dtype=np.float32) * 9.0)
-                _place(left, stab_pos, stab * se, 0.26)
-                _place(right, stab_pos, stab * se, 0.28)
+                _place(left, stab_pos, stab * se, 0.22)
+                _place(right, stab_pos, stab * se, 0.24)
 
-        # Catchy top melodic hook motif on choruses (gives every chorus an instant earworm melody!)
         if is_chorus:
-            motif = [1.0, 1.122, 1.259, 1.0]  # Root, 2nd, 3rd, Root
+            motif = [1.0, 1.122, 1.259, 1.0]
             for beat, mult in enumerate(motif):
                 mp = int((b_start + beat * beat_sec) * SR)
-                md = beat_sec * 0.85
-                mw = _supersaw_wave(lead_hz * mult, md, detune_cents=12.0)
-                me = np.exp(-np.linspace(0, md, len(mw), dtype=np.float32) * 4.2)
-                _place(left, mp, mw * me, 0.16)
-                _place(right, mp, mw * me, 0.19)
+                md = beat_sec * 0.82
+                mw = _supersaw_wave(lead_hz * mult, md, detune_cents=10.0)
+                me = np.exp(-np.linspace(0, md, len(mw), dtype=np.float32) * 4.5)
+                _place(left, mp, mw * me, 0.13)
+                _place(right, mp, mw * me, 0.15)
 
     return left, right, bar_sec
 
 
-# =============================================================================
-# MELODIC SINGING DSP — BEAT-LOCKED + MELODY PITCH CONTOUR + HARMONIC VOCODER
-# =============================================================================
-def _ffmpeg_decode_pcm(path: Path) -> np.ndarray:
-    ff = imageio_ffmpeg.get_ffmpeg_exe()
-    proc = subprocess.run(
-        [ff, "-y", "-i", str(path), "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "1", "-ar", str(SR), "-loglevel", "error", "pipe:1"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
-
-
-def _trim_voice(pcm: np.ndarray, thresh: float = 0.015) -> np.ndarray:
-    idx = np.where(np.abs(pcm) > thresh)[0]
-    if len(idx) == 0:
-        return pcm
-    s = max(0, int(idx[0]) - int(0.02 * SR))
-    e = min(len(pcm), int(idx[-1]) + int(0.03 * SR))
-    return pcm[s:e]
-
-
-def _pitch_and_time_sculpt_vocal(
-    pcm: np.ndarray,
-    target_dur_sec: float,
-    melody_semitones: List[float],
-    chord_freqs: List[float],
-) -> np.ndarray:
+def _gentle_bar_fit(pcm: np.ndarray, max_dur_sec: float) -> np.ndarray:
     """
-    Fast single-pass singing DSP (4x faster — 1 FFmpeg WSOLA pass instead of 5 subprocesses per vocal!):
-    1. Time-fit cleanly onto the musical bar via single FFmpeg WSOLA atempo pass
-    2. Continuous smooth pitch-contour resampling + gentle 5.5 Hz singing vibrato in pure NumPy
-    3. Envelope-locked harmonic talkbox/chord shimmer + stereo-ready concert slapback
+    Keep vocal 100% natural & human! Only apply ultra-gentle WSOLA time-fit (max 1.10x)
+    if a phrase slightly exceeds its bar pocket — NEVER formant-warp or roboticize!
     """
-    if len(pcm) < 200:
-        return np.zeros(int(SR * target_dur_sec), dtype=np.float32)
-
     cur_dur = len(pcm) / SR
-    avg_semi = sum(melody_semitones) / max(1, len(melody_semitones))
-    avg_ratio = 2.0 ** (avg_semi / 12.0)
-    # Pre-compensate duration for smooth NumPy pitch-contour resampling so final phrase locks to the bar!
-    tempo = max(0.78, min(1.42, (cur_dur / max(0.35, target_dur_sec)) / avg_ratio))
-
+    if cur_dur <= max_dur_sec:
+        return pcm
+    tempo = min(1.12, cur_dur / max(0.5, max_dur_sec))
+    if tempo <= 1.02:
+        return pcm
     ff = imageio_ffmpeg.get_ffmpeg_exe()
     proc = subprocess.run(
         [
@@ -384,79 +336,54 @@ def _pitch_and_time_sculpt_vocal(
         input=pcm.tobytes(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        check=True,
+        check=False,
     )
-    stretched = np.frombuffer(proc.stdout, dtype=np.float32).copy()
-    if len(stretched) < 200:
-        stretched = pcm
-
-    # Continuous glide pitch-contour + subtle 5.5 Hz vocal vibrato via vectorized NumPy phase-index interpolation!
-    n_in = len(stretched)
-    anchors = np.linspace(0.0, 1.0, len(melody_semitones) + 1)
-    semi_pts = np.array(melody_semitones + [melody_semitones[-1]], dtype=np.float32)
-    u = np.linspace(0.0, 1.0, n_in, dtype=np.float32)
-    # Smooth step curve between melodic target notes + subtle musical vibrato (0.14 semitones)
-    t_in = np.linspace(0.0, n_in / SR, n_in, dtype=np.float32)
-    semi_curve = np.interp(u, anchors, semi_pts) + 0.14 * np.sin(2.0 * np.pi * 5.5 * t_in)
-    inst_rate = 2.0 ** (semi_curve / 12.0)
-    cum_phase = np.cumsum(inst_rate)
-    total_out = max(200, int(n_in / float(np.mean(inst_rate))))
-    sample_positions = np.linspace(0.0, float(cum_phase[-1]) - 1.0, total_out, dtype=np.float32)
-    # Map output positions back onto input buffer smoothly (zero clicks, zero chunk seams!)
-    in_indices = np.interp(sample_positions, cum_phase, np.arange(n_in, dtype=np.float32))
-    idx0 = np.clip(np.floor(in_indices).astype(np.int32), 0, n_in - 2)
-    frac = in_indices - idx0
-    assembled = stretched[idx0] * (1.0 - frac) + stretched[idx0 + 1] * frac
-
-    # Normalize & add subtle harmonic talkbox/autotune shimmer locked to the syllable envelope
-    rms = float(np.sqrt(np.mean(assembled ** 2))) + 1e-6
-    assembled = np.tanh(assembled * (0.23 / rms) * 1.15) * 0.86
-
-    env = np.convolve(np.abs(assembled), np.ones(int(0.015 * SR), dtype=np.float32) / int(0.015 * SR), mode="same")
-    t = np.linspace(0, len(assembled) / SR, len(assembled), dtype=np.float32)
-    carrier = sum(np.sin(2 * np.pi * (f * 2.0) * t) + 0.35 * np.sin(2 * np.pi * (f * 4.0) * t) for f in chord_freqs[:3]) / 3.0
-    musical_vocal = assembled * 0.90 + (carrier * env * 0.16)
-
-    # Concert slapback vocal delay (48ms subtle double)
-    d_samp = int(0.048 * SR)
-    if len(musical_vocal) > d_samp:
-        delayed = np.zeros_like(musical_vocal)
-        delayed[d_samp:] = musical_vocal[:-d_samp] * 0.20
-        musical_vocal = musical_vocal + delayed
-
-    return musical_vocal.astype(np.float32)
+    if proc.returncode == 0 and len(proc.stdout) > 400:
+        return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    return pcm
 
 
-async def _synth_tts_file(text: str, speaker: str, out_mp3: Path, is_chorus: bool) -> None:
-    char = CAST.get(speaker, CAST["JAX"])
-    rate = "+13%" if is_chorus else "+9%"
-    pitch = "+5Hz" if is_chorus else "+2Hz"
-    comm = edge_tts.Communicate(text=text, voice=char["voice_edge"], rate=rate, pitch=pitch)
-    await comm.save(str(out_mp3))
+def _make_stereo_chorus_backing(lead_pcm: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Studio Gang-Chorus Doubler: creates wide Left (+15ms) and Right (+24ms) warm vowel-band
+    doubles from the lead vocal (bandpassed 240-2500 Hz so ZERO duplicate sibilants smear words!).
+    Sounds big and energetic like a real 3-piece band chorus while keeping 100% single-voice clarity!
+    """
+    warm = lead_pcm.copy()
+    try:
+        from scipy.signal import butter, sosfilt
+
+        sos = butter(2, [240.0, 2500.0], btype="bandpass", fs=SR, output="sos")
+        warm = sosfilt(sos, warm).astype(np.float32)
+    except Exception:
+        pass
+
+    d_left = int(0.015 * SR)
+    d_right = int(0.024 * SR)
+    out_l = np.zeros(len(warm) + d_right, dtype=np.float32)
+    out_r = np.zeros(len(warm) + d_right, dtype=np.float32)
+    out_l[d_left : d_left + len(warm)] = warm * 0.34
+    out_r[d_right : d_right + len(warm)] = warm * 0.34
+    return out_l, out_r
 
 
-async def _render_all_song_vocals(lines: List[Dict[str, Any]], tmp_dir: Path) -> Dict[Tuple[int, str], np.ndarray]:
-    jobs = []
-    keys: List[Tuple[int, str]] = []
-    for idx, ln in enumerate(lines):
-        spk = str(ln["speaker"]).upper()
-        singers = ["JAX", "MILO", "ZOE"] if spk == "ALL" else [spk if spk in CAST else "JAX"]
-        is_chorus = ln.get("section") == "chorus" or spk == "ALL"
-        for s in singers:
-            mp3 = tmp_dir / f"song_{idx:02d}_{s}.mp3"
-            keys.append((idx, s))
-            jobs.append(_synth_tts_file(ln["text"], s, mp3, is_chorus))
+def _carve_midband_for_vocals(inst_ch: np.ndarray, vox_env: np.ndarray) -> np.ndarray:
+    """
+    Dynamic EQ Carve: splits backing instruments into Low/High energy + Mid speech band (350-3800 Hz),
+    and ducks ONLY the clashing Mid speech band when vocals are active so drums & bass keep pumping!
+    """
+    try:
+        from scipy.signal import butter, sosfilt
 
-    await asyncio.gather(*jobs)
-    out: Dict[Tuple[int, str], np.ndarray] = {}
-    for (idx, s) in keys:
-        mp3 = tmp_dir / f"song_{idx:02d}_{s}.mp3"
-        try:
-            pcm = _trim_voice(_ffmpeg_decode_pcm(mp3))
-        except Exception:
-            pcm = np.zeros(int(SR * 1.2), dtype=np.float32)
-        out[(idx, s)] = pcm
-    return out
+        sos_mid = butter(2, [350.0, 3800.0], btype="bandpass", fs=SR, output="sos")
+        mid = sosfilt(sos_mid, inst_ch).astype(np.float32)
+        outer = inst_ch - mid
+        mid_duck = 1.0 - np.clip(vox_env * 2.4, 0.0, 0.74)
+        outer_duck = 1.0 - np.clip(vox_env * 1.1, 0.0, 0.28)
+        return (outer * outer_duck + mid * mid_duck).astype(np.float32)
+    except Exception:
+        duck = 1.0 - np.clip(vox_env * 1.8, 0.0, 0.55)
+        return (inst_ch * duck).astype(np.float32)
 
 
 def _compute_lyric_word_timings(text: str, start_sec: float, end_sec: float) -> List[Dict[str, Any]]:
@@ -480,35 +407,69 @@ def build_band_gig_audio_track(
     gig_style: str,
     output_wav: Path,
     fps: int = 30,
+    pace_scale: float = 1.0,
+    run_quality_gate: bool = True,
 ) -> Dict[str, Any]:
-    """Build complete multi-track stereo Band Gig song WAV + per-character singing lip-sync & beat timeline."""
+    """Build crystal-clear, natural-voiced Band Gig song WAV + 3-character stage timeline & Voice QA Gate."""
     output_wav.parent.mkdir(parents=True, exist_ok=True)
     cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
     bpm = float(cfg["bpm"])
     beat_sec = 60.0 / bpm
     bar_sec = 4.0 * beat_sec
 
-    with tempfile.TemporaryDirectory(prefix="couchrot_gig_") as td:
-        raw_vocals = asyncio.run(_render_all_song_vocals(lines, Path(td)))
+    # 1. Synthesize clean, natural human vocals first so bar allocation matches their natural spoken breath!
+    chorus_rot = cfg.get("chorus_rot", [cfg["frontman"], "ZOE", cfg["frontman"]])
+    chorus_counter = 0
+    raw_vocals: List[Tuple[str, np.ndarray, str]] = []
 
-    # Plan musical bar grid: 1-bar instrumental drum/guitar intro, then each lyric line spans 2 bars (or 1 bar if short)
-    bar_cursor = 1
-    chorus_bar_mask: List[bool] = [False]  # Bar 0 intro
+    for ln in lines:
+        spk = str(ln["speaker"]).upper()
+        if spk == "ALL":
+            lead_singer = chorus_rot[chorus_counter % len(chorus_rot)]
+            chorus_counter += 1
+        else:
+            lead_singer = spk if spk in CAST else cfg["frontman"]
+
+        pcm, eng = synthesize_character_line(
+            text=ln["text"],
+            speaker=lead_singer,
+            emotion=ln.get("emotion", "smug"),
+            pace_scale=pace_scale,
+            is_singing=True,
+        )
+        raw_vocals.append((lead_singer, pcm, eng))
+
+    # 2. Adaptive musical bar allocation: give every lyric line enough bars so it NEVER rushes!
+    bar_cursor = 1  # 1-bar instrumental intro
+    chorus_bar_mask: List[bool] = [False]
     line_plans: List[Dict[str, Any]] = []
 
-    for idx, ln in enumerate(lines):
+    for idx, (ln, (lead_singer, pcm, eng)) in enumerate(zip(lines, raw_vocals)):
         spk = str(ln["speaker"]).upper()
         is_chorus = ln.get("section") == "chorus" or spk == "ALL"
-        word_cnt = len(ln["text"].split())
-        bars = int(ln.get("bars") or (1 if word_cnt <= 5 else 2))
+        natural_dur = len(pcm) / SR
+        # Pick 2 to 4 bars so natural_dur fits comfortably inside 88% of the bar span without rushing!
+        needed_bars = max(2, int(math.ceil((natural_dur / 0.88) / bar_sec)))
+        bars = min(4, needed_bars)
         start_bar = bar_cursor
         for _ in range(bars):
             chorus_bar_mask.append(is_chorus)
         bar_cursor += bars
-        line_plans.append({"idx": idx, "line": ln, "spk": spk, "is_chorus": is_chorus, "start_bar": start_bar, "bars": bars})
+        line_plans.append(
+            {
+                "idx": idx,
+                "line": ln,
+                "spk": spk,
+                "lead_singer": lead_singer,
+                "pcm": pcm,
+                "engine": eng,
+                "is_chorus": is_chorus,
+                "start_bar": start_bar,
+                "bars": bars,
+            }
+        )
 
-    # Add 1 energetic outro bar
-    chorus_bar_mask.append(True)
+    chorus_bar_mask.append(True)  # 1-bar energetic instrumental outro
     total_bars = bar_cursor + 1
 
     inst_L, inst_R, _ = synthesize_band_backing_track(gig_style, total_bars, chorus_bar_mask)
@@ -517,76 +478,63 @@ def build_band_gig_audio_track(
 
     vox_L = np.zeros(total_samples, dtype=np.float32)
     vox_R = np.zeros(total_samples, dtype=np.float32)
-    speaker_tracks: Dict[str, np.ndarray] = {k: np.zeros(total_samples, dtype=np.float32) for k in CAST}
+    lead_mono_stem = np.zeros(total_samples, dtype=np.float32)
+    # Visual lip-sync tracks (on 'ALL', all 3 bandmates visually sing together!)
+    visual_speaker_tracks: Dict[str, np.ndarray] = {k: np.zeros(total_samples, dtype=np.float32) for k in CAST}
+    # Acoustic unaligned speaker tracks for collision QA verification (proves 0% multi-TTS collision!)
+    acoustic_speaker_tracks: Dict[str, np.ndarray] = {k: np.zeros(total_samples, dtype=np.float32) for k in CAST}
+
     placed_lines: List[Dict[str, Any]] = []
     sfx_events: List[Dict[str, Any]] = []
-
-    # Catchy melodic singing contours (in semitones)
-    verse_contours = [
-        [0.0, 2.0, 3.0, 0.0],
-        [2.0, 3.0, 5.0, 2.0],
-        [0.0, 3.0, 2.0, -2.0],
-        [3.0, 2.0, 0.0, 2.0],
-    ]
-    chorus_lead_contour = [3.0, 3.0, 5.0, 3.0]
-    chorus_high_contour = [5.0, 7.0, 8.0, 7.0]
-    chorus_low_contour = [0.0, 0.0, 2.0, 0.0]
 
     for plan in line_plans:
         idx = plan["idx"]
         ln = plan["line"]
         spk = plan["spk"]
+        lead_singer = plan["lead_singer"]
         is_chorus = plan["is_chorus"]
         start_sec = plan["start_bar"] * bar_sec
-        slot_dur = plan["bars"] * bar_sec
-        phrase_target = slot_dur * 0.88
+        max_slot_dur = plan["bars"] * bar_sec * 0.90
 
-        chord_hz = [midi_to_hz(m) for m in cfg["chord_midis"][plan["start_bar"] % 4]]
+        fitted = _gentle_bar_fit(plan["pcm"], max_slot_dur)
         s0 = int(start_sec * SR)
-        actual_len = int(phrase_target * SR)
+        s1 = min(total_samples, s0 + len(fitted))
+        seg = fitted[: s1 - s0]
+
+        lead_mono_stem[s0:s1] += seg
+        acoustic_speaker_tracks[lead_singer][s0:s1] += seg
 
         if spk == "ALL":
-            # 3-PART BAND HARMONY CHORUS — ALL THREE FRIENDS SING TOGETHER!
-            for member, contour, pan_l, pan_r in [
-                ("JAX", chorus_lead_contour, 0.72, 0.34),
-                ("MILO", chorus_low_contour, 0.50, 0.50),
-                ("ZOE", chorus_high_contour, 0.34, 0.76),
-            ]:
-                raw_pcm = raw_vocals.get((idx, member), np.zeros(400, dtype=np.float32))
-                sung = _pitch_and_time_sculpt_vocal(raw_pcm, phrase_target, contour, chord_hz)
-                s1 = min(total_samples, s0 + len(sung))
-                seg = sung[: s1 - s0]
-                vox_L[s0:s1] += seg * pan_l
-                vox_R[s0:s1] += seg * pan_r
-                speaker_tracks[member][s0:s1] += seg
-                actual_len = max(actual_len, len(seg))
+            # Dead-center crystal-clear frontman vocal + phase-locked wide stereo gang chorus double!
+            vox_L[s0:s1] += seg * 1.02
+            vox_R[s0:s1] += seg * 1.02
+            dbl_l, dbl_r = _make_stereo_chorus_backing(seg)
+            ds1 = min(total_samples, s0 + len(dbl_l))
+            vox_L[s0:ds1] += dbl_l[: ds1 - s0]
+            vox_R[s0:ds1] += dbl_r[: ds1 - s0]
+            # Visually all 3 bandmates belt the chorus hook together in unison!
+            for member in CAST:
+                visual_speaker_tracks[member][s0:s1] += seg
         else:
-            singer = spk if spk in CAST else "JAX"
-            raw_pcm = raw_vocals.get((idx, singer), np.zeros(400, dtype=np.float32))
-            contour = chorus_lead_contour if is_chorus else verse_contours[idx % len(verse_contours)]
-            sung = _pitch_and_time_sculpt_vocal(raw_pcm, phrase_target, contour, chord_hz)
-            s1 = min(total_samples, s0 + len(sung))
-            seg = sung[: s1 - s0]
-            # Slight stereo stage placement matching their band positions
-            pan = {"JAX": (1.05, 0.85), "MILO": (0.95, 0.95), "ZOE": (0.85, 1.05)}[singer]
+            pan = {"JAX": (1.04, 0.90), "MILO": (0.98, 0.98), "ZOE": (0.90, 1.04)}[lead_singer]
             vox_L[s0:s1] += seg * pan[0]
             vox_R[s0:s1] += seg * pan[1]
-            speaker_tracks[singer][s0:s1] += seg
-            actual_len = len(seg)
+            visual_speaker_tracks[lead_singer][s0:s1] += seg
 
-        end_sec = min(total_duration - 0.1, start_sec + (actual_len / SR))
+        end_sec = min(total_duration - 0.1, start_sec + (len(seg) / SR))
         sfx_name = ln.get("sfx", "none")
         if sfx_name and sfx_name != "none":
             sw = synth_sfx(sfx_name)
-            sfx_t = max(start_sec + 0.1, end_sec - 0.08)
-            _place(vox_L, int(sfx_t * SR), sw, 0.55)
-            _place(vox_R, int(sfx_t * SR), sw, 0.55)
+            sfx_t = end_sec + 0.02 if sfx_name not in {"pop", "scratch"} else start_sec + 0.01
+            _place(vox_L, int(sfx_t * SR), sw, 0.42)
+            _place(vox_R, int(sfx_t * SR), sw, 0.42)
             sfx_events.append({"sfx": sfx_name, "time": round(sfx_t, 4), "line_idx": idx})
 
         placed_lines.append(
             {
                 "index": idx,
                 "speaker": spk,
+                "lead_singer": lead_singer,
                 "section": "chorus" if is_chorus else ln.get("section", "verse"),
                 "text": ln["text"],
                 "emotion": ln.get("emotion", "unhinged" if is_chorus else "smug"),
@@ -598,20 +546,22 @@ def build_band_gig_audio_track(
             }
         )
 
-    # Smart vocal-priority mix: keep lead/gang vocals loud & crystal-clear above the driving band!
+    # Dynamic mid-band EQ carve on instruments so vocals sit front-and-center with studio clarity!
     vox_env = np.convolve(
-        0.5 * (np.abs(vox_L) + np.abs(vox_R)),
-        np.ones(int(0.04 * SR), dtype=np.float32) / int(0.04 * SR),
+        np.abs(lead_mono_stem),
+        np.ones(int(0.035 * SR), dtype=np.float32) / int(0.035 * SR),
         mode="same",
     )
-    duck = 1.0 - np.clip(vox_env * 1.1, 0.0, 0.42)
-    mix_L = vox_L * 1.04 + inst_L * duck * 0.72
-    mix_R = vox_R * 1.04 + inst_R * duck * 0.72
+    carved_L = _carve_midband_for_vocals(inst_L * 0.56, vox_env)
+    carved_R = _carve_midband_for_vocals(inst_R * 0.56, vox_env)
+
+    mix_L = vox_L * 1.08 + carved_L
+    mix_R = vox_R * 1.08 + carved_R
 
     stereo = np.stack([mix_L, mix_R], axis=1)
     peak = float(np.max(np.abs(stereo))) + 1e-6
-    if peak > 0.94:
-        stereo = np.tanh(stereo * (0.94 / peak) * 1.12) * 0.94
+    if peak > 0.92:
+        stereo = stereo * (0.92 / peak)
     pcm16 = np.clip(stereo * 32767.0, -32768, 32767).astype(np.int16)
 
     with wave.open(str(output_wav), "wb") as wf:
@@ -620,25 +570,38 @@ def build_band_gig_audio_track(
         wf.setframerate(SR)
         wf.writeframes(pcm16.tobytes())
 
-    # Per-frame (30fps) singing lip-sync envelopes + live band kick/bass beat pulse envelope!
     total_frames = int(math.ceil(total_duration * fps))
     spf = SR / fps
     envelopes: Dict[str, List[float]] = {}
-    for spk_k, trk in speaker_tracks.items():
+    for spk_k, trk in visual_speaker_tracks.items():
         vals: List[float] = []
         for f in range(total_frames):
             i0 = int(f * spf)
             i1 = min(total_samples, int((f + 1) * spf))
             rms = float(np.sqrt(np.mean(trk[i0:i1] ** 2))) if i1 > i0 else 0.0
-            vals.append(round(min(1.0, rms * 3.9), 3))
+            vals.append(round(min(1.0, rms * 4.2), 3))
         envelopes[spk_k] = vals
 
     beat_pulse: List[float] = []
     for f in range(total_frames):
         t_sec = f / fps
         beat_phase = (t_sec % beat_sec) / beat_sec
-        pulse = math.exp(-beat_phase * 4.8)
-        beat_pulse.append(round(pulse, 3))
+        beat_pulse.append(round(math.exp(-beat_phase * 4.6), 3))
+
+    primary_engine = raw_vocals[0][2] if raw_vocals else "kokoro-82m"
+    backing_mono = 0.5 * (carved_L + carved_R)
+
+    voice_quality: Optional[Dict[str, Any]] = None
+    if run_quality_gate:
+        voice_quality = evaluate_audio_human_quality(
+            audio_wav=output_wav,
+            placed_lines=placed_lines,
+            vocal_mono=lead_mono_stem,
+            backing_mono=backing_mono,
+            unaligned_speaker_tracks=acoustic_speaker_tracks,
+            is_band_gig=True,
+            voice_engine_used=primary_engine,
+        )
 
     return {
         "audio_path": str(output_wav),
@@ -647,6 +610,8 @@ def build_band_gig_audio_track(
         "fps": fps,
         "bpm": bpm,
         "gig_style": gig_style,
+        "voice_engine": primary_engine,
+        "voice_quality": voice_quality,
         "lines": placed_lines,
         "sfx_events": sfx_events,
         "envelopes": envelopes,

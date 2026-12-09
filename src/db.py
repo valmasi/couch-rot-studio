@@ -185,6 +185,9 @@ def init_db() -> None:
         for col_name, col_def in [
             ("episode_type", "TEXT DEFAULT 'couch'"),
             ("gig_style", "TEXT"),
+            ("voice_score", "REAL"),
+            ("voice_passed", "INTEGER DEFAULT 0"),
+            ("voice_report_json", "TEXT"),
         ]:
             if col_name not in existing_cand_cols:
                 conn.execute(f"ALTER TABLE candidates ADD COLUMN {col_name} {col_def}")

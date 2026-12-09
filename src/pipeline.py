@@ -11,7 +11,9 @@ from typing import Any, Dict, List, Optional
 from .comedy_engine import run_comedy_tournament
 from .config import OUTPUT_DIR, SETTINGS
 from .db import get_conn, get_runtime_setting, init_db, utc_now
+from .music_engine import build_band_gig_audio_track
 from .tiktok_client import TIKTOK, format_tiktok_caption
+from .tts_engine import build_audio_track
 from .video_renderer import render_short_video
 from .youtube_client import YOUTUBE
 
@@ -46,14 +48,57 @@ def _load_candidate(candidate_id: int) -> Dict[str, Any]:
             "thumbnail_path": row["thumbnail_path"],
             "duration_sec": row["duration_sec"],
             "llm_backend": row["llm_backend"],
+            "voice_score": row["voice_score"],
+            "voice_passed": bool(row["voice_passed"]) if row["voice_score"] is not None else None,
+            "voice_report": json.loads(row["voice_report_json"]) if row["voice_report_json"] else None,
         }
 
 
-def render_candidate_by_id(candidate_id: int) -> Dict[str, Any]:
-    """Render MP4/WAV/Thumbnail for any of the 3 candidates and update DB."""
+def _persist_voice_gate(candidate_id: int, vq: Optional[Dict[str, Any]]) -> None:
+    if not vq:
+        return
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE candidates SET voice_score = ?, voice_passed = ?, voice_report_json = ? WHERE id = ?",
+            (
+                float(vq.get("human_voice_score", 0.0)),
+                1 if vq.get("passed") else 0,
+                json.dumps(vq),
+                candidate_id,
+            ),
+        )
+
+
+def _synthesize_and_audit_candidate_audio(cand: Dict[str, Any], pace_scale: float = 1.0) -> Dict[str, Any]:
+    out_dir = OUTPUT_DIR / f"slot_{cand['slot_id']}_cand_{cand['candidate_index']}_{cand['id']}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    audio_wav = out_dir / "master.wav"
+    if cand.get("episode_type") == "band_gig":
+        tl = build_band_gig_audio_track(
+            cand["lines"],
+            gig_style=cand.get("gig_style") or "punk_garage",
+            output_wav=audio_wav,
+            pace_scale=pace_scale,
+            run_quality_gate=True,
+        )
+    else:
+        tl = build_audio_track(
+            cand["lines"],
+            output_wav=audio_wav,
+            pace_scale=pace_scale,
+            run_quality_gate=True,
+        )
+    _persist_voice_gate(cand["id"], tl.get("voice_quality"))
+    return tl
+
+
+def render_candidate_by_id(candidate_id: int, prebuilt_timeline: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Render MP4/Thumbnail for any candidate (reusing pre-audited audio when available) and update DB."""
     cand = _load_candidate(candidate_id)
     out_dir = OUTPUT_DIR / f"slot_{cand['slot_id']}_cand_{cand['candidate_index']}_{cand['id']}"
-    art = render_short_video(cand, output_dir=out_dir)
+    art = render_short_video(cand, output_dir=out_dir, prebuilt_timeline=prebuilt_timeline)
+    vq = art.get("voice_quality")
+    _persist_voice_gate(candidate_id, vq)
 
     with get_conn() as conn:
         conn.execute(
@@ -69,7 +114,66 @@ def render_candidate_by_id(candidate_id: int) -> Dict[str, Any]:
             (utc_now(), cand["slot_id"], candidate_id),
         )
 
-    return {**cand, **art}
+    return {**_load_candidate(candidate_id), **art}
+
+
+def gate_and_render_slot_winner(slot_id: int) -> Dict[str, Any]:
+    """
+    Closed-Loop Human Voice Quality Gatekeeper:
+    Tests candidates in Comedy Score rank order (#1 -> #2 -> #3).
+    If a candidate fails on fast pacing, auto-retries once at relaxed 0.91x human pace.
+    ONLY crowns and renders the highest-ranked candidate that PASSES the Human Voice QA Gate!
+    """
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id FROM candidates WHERE slot_id = ? ORDER BY total_score DESC",
+            (slot_id,),
+        ).fetchall()
+
+    best_fallback_cid = None
+    best_fallback_tl = None
+    best_fallback_score = -1.0
+    chosen_cid = None
+    chosen_tl = None
+
+    for r in rows:
+        cand = _load_candidate(r["id"])
+        tl = _synthesize_and_audit_candidate_audio(cand, pace_scale=1.0)
+        vq = tl.get("voice_quality") or {}
+
+        # Auto-repair: if pace was slightly too fast, re-synthesize once at relaxed 0.91x pace!
+        if not vq.get("passed") and any("PACE_TOO_FAST" in f or "LOW_ASR" in f for f in vq.get("failures", [])):
+            tl_relaxed = _synthesize_and_audit_candidate_audio(cand, pace_scale=0.91)
+            vq_relaxed = tl_relaxed.get("voice_quality") or {}
+            if vq_relaxed.get("passed") or float(vq_relaxed.get("human_voice_score", 0)) > float(vq.get("human_voice_score", 0)):
+                tl, vq = tl_relaxed, vq_relaxed
+
+        h_score = float(vq.get("human_voice_score", 0.0))
+        if h_score > best_fallback_score:
+            best_fallback_score = h_score
+            best_fallback_cid = cand["id"]
+            best_fallback_tl = tl
+
+        if vq.get("passed"):
+            chosen_cid = cand["id"]
+            chosen_tl = tl
+            break
+
+    final_cid = chosen_cid or best_fallback_cid
+    final_tl = chosen_tl if chosen_cid else best_fallback_tl
+    if final_cid is None:
+        raise RuntimeError(f"No candidates available in slot {slot_id}")
+
+    # Update crowned winner in DB if Gate promoted Runner-Up #2 or #3!
+    with get_conn() as conn:
+        conn.execute("UPDATE candidates SET is_winner = 0 WHERE slot_id = ?", (slot_id,))
+        conn.execute("UPDATE candidates SET is_winner = 1 WHERE id = ?", (final_cid,))
+        conn.execute(
+            "UPDATE slots SET winner_candidate_id = ?, updated_at = ? WHERE id = ?",
+            (final_cid, utc_now(), slot_id),
+        )
+
+    return render_candidate_by_id(final_cid, prebuilt_timeline=final_tl)
 
 
 def override_slot_winner(slot_id: int, candidate_id: int, render_now: bool = True) -> Dict[str, Any]:
@@ -308,10 +412,10 @@ def run_slot_pipeline(
             episode_type=episode_type,
             gig_style=gig_style,
         )
-        winner_id = tournament["winner_candidate_id"]
         rendered = None
-        if render_winner and winner_id:
-            rendered = render_candidate_by_id(winner_id)
+        if render_winner and tournament["winner_candidate_id"]:
+            rendered = gate_and_render_slot_winner(tournament["slot_id"])
+            tournament["winner_candidate_id"] = rendered["id"]
 
         publish_mode = get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging"
         should_pub_yt = auto_publish if auto_publish is not None else (publish_mode == "live")

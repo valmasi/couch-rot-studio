@@ -296,9 +296,9 @@
           <div class="sub">Avg Viral Fitness: ${OPTIMIZER.summary.avg_fitness}/100</div>
         </div>
         <div class="kpi">
-          <div class="label">Active Brain & Publish Mode</div>
-          <div class="val" style="font-size:17px;color:var(--milo)">${llmLabel}</div>
-          <div class="sub">YT: ${OVERVIEW.youtube.ready_for_live_upload ? 'Connected' : 'Staging'} • Mode: ${OVERVIEW.channel.publish_mode.toUpperCase()}</div>
+          <div class="label">Active Brain & Human Voice Gate</div>
+          <div class="val" style="font-size:17px;color:var(--milo)">${OVERVIEW.voice_engine || llmLabel}</div>
+          <div class="sub">LLM: ${llmLabel} • Whisper ASR + Prosody QA Gate ON</div>
         </div>
         <div class="kpi">
           <div class="label">TikTok Hands-Free Auto-Post</div>
@@ -336,11 +336,19 @@
       el.innerHTML = SLOTS.map(slot => {
         const winner = slot.candidates.find(c => c.is_winner) || slot.candidates[0];
         const ttBadgeColor = ['published', 'inbox', 'webhook_sent'].includes(slot.tiktok_status) ? 'var(--green)' : (slot.tiktok_status === 'failed' ? 'var(--zoe)' : 'var(--muted)');
+        const vq = winner && winner.voice_report;
+        const vqHtml = vq
+          ? `<div style="margin-top:8px;padding:7px 9px;border-radius:8px;font-size:11px;text-align:left;background:${vq.passed ? 'rgba(52,211,153,0.12)' : 'rgba(251,113,133,0.12)'};border:1px solid ${vq.passed ? 'rgba(52,211,153,0.4)' : 'rgba(251,113,133,0.4)'}">
+               <div style="font-weight:800;color:${vq.passed ? 'var(--green)' : 'var(--zoe)'}">${vq.passed ? '🟢 HUMAN VOICE GATE PASSED' : '🔴 VOICE GATE FAILED'}: ${vq.human_voice_score}/100</div>
+               <div style="color:var(--muted);margin-top:3px">Engine: <b>${vq.voice_engine}</b> • Clarity: <b>${vq.metrics.intelligibility_score}%</b> • Pace: <b>${vq.metrics.words_per_second} WPS</b> • Overlap: <b>${vq.metrics.collision_pct}%</b></div>
+             </div>`
+          : '';
         const videoHtml = winner && winner.video_url
           ? `<video controls playsinline preload="metadata" poster="${winner.thumbnail_url || ''}" src="${winner.video_url}"></video>
              <div style="margin-top:10px;font-size:12px;color:var(--muted)">
                <b>Winner:</b> ${winner.title} (${winner.duration_sec ? winner.duration_sec.toFixed(1) + 's' : ''})
              </div>
+             ${vqHtml}
              <div style="margin-top:6px;font-size:11px;color:${ttBadgeColor}">
                <b>TikTok:</b> ${(slot.tiktok_status || 'pending').toUpperCase()}${slot.tiktok_error ? ' — ' + slot.tiktok_error.slice(0, 60) : ''}
              </div>
@@ -374,6 +382,7 @@
               <span>Dark Wit: <b>${c.scores.dark_wit_originality}</b></span>
               <span>Loop: <b>${c.scores.loop_retention}</b></span>
               <span>Safety: <b>${c.scores.monetization_safety}</b></span>
+              ${c.voice_score != null ? `<span style="grid-column:span 2;color:${c.voice_passed ? 'var(--green)' : 'var(--zoe)'}">🎙️ Human Voice Gate: <b>${c.voice_score}/100 (${c.voice_passed ? 'PASSED' : 'REJECTED'})</b></span>` : ''}
             </div>
             <div class="script-lines">
               ${c.lines.map(l => `

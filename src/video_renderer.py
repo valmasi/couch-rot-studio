@@ -401,6 +401,7 @@ def render_short_video(
     output_dir: Optional[Path] = None,
     fps: int = 30,
     cleanup_wav: bool = True,
+    prebuilt_timeline: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Render a complete 1080x1920 30fps animated YouTube/TikTok Short MP4 + Thumbnail (-14 LUFS broadcast audio)."""
     rig_meta = prepare_all_sprites(force=False)
@@ -409,7 +410,7 @@ def render_short_video(
     out_dir = output_dir or (OUTPUT_DIR / f"candidate_{candidate.get('id', 'pilot')}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    audio_wav = out_dir / "master.wav"
+    audio_wav = Path(prebuilt_timeline["audio_path"]) if (prebuilt_timeline and prebuilt_timeline.get("audio_path")) else (out_dir / "master.wav")
     video_mp4 = out_dir / "short.mp4"
     thumb_png = out_dir / "thumbnail.png"
 
@@ -418,7 +419,9 @@ def render_short_video(
     gig_cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
 
     lines = candidate["lines"]
-    if is_band_gig:
+    if prebuilt_timeline is not None and audio_wav.exists():
+        timeline = prebuilt_timeline
+    elif is_band_gig:
         timeline = build_band_gig_audio_track(lines, gig_style=gig_style, output_wav=audio_wav, fps=fps)
     else:
         timeline = build_audio_track(lines, audio_wav, fps=fps)
@@ -764,4 +767,5 @@ def render_short_video(
         "thumbnail_path": str(thumb_png),
         "duration_sec": total_dur,
         "frames": total_frames,
+        "voice_quality": timeline.get("voice_quality"),
     }
