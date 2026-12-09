@@ -196,6 +196,7 @@ def init_db() -> None:
             + [("flavor", k) for k in COMEDY_FLAVORS]
             + [("hook_style", k) for k in HOOK_STYLES]
             + [("lead_character", k) for k in CAST]
+            + [("gig_style", k) for k in ("punk_garage", "synth_club", "rooftop_cypher")]
         )
         for dim, key in arm_seed:
             conn.execute(

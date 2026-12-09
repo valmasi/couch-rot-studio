@@ -36,6 +36,7 @@ from .pipeline import (
     override_slot_winner,
     publish_slot_to_tiktok,
     publish_slot_to_youtube,
+    reconcile_processing_tiktok_posts,
     render_candidate_by_id,
     run_slot_pipeline,
 )
@@ -91,8 +92,26 @@ def _rel_media_url(path_str: Optional[str]) -> Optional[str]:
 
 @app.on_event("startup")
 def _startup() -> None:
+    global _scheduler
     init_db()
     prepare_all_sprites(force=False)
+    try:
+        reconcile_processing_tiktok_posts()
+    except Exception:
+        pass
+    # Auto-start 3x/day scheduler across restarts unless explicitly paused by user
+    auto_sched = get_runtime_setting("scheduler_enabled", "true")
+    if str(auto_sched).lower() in {"1", "true", "yes", "on"} and not (_scheduler and _scheduler.running):
+        _scheduler = create_scheduler()
+        _scheduler.start()
+
+
+@app.on_event("shutdown")
+def _shutdown() -> None:
+    global _scheduler
+    if _scheduler and _scheduler.running:
+        _scheduler.shutdown(wait=False)
+        _scheduler = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -327,9 +346,11 @@ def api_toggle_scheduler() -> Dict[str, Any]:
     if _scheduler and _scheduler.running:
         _scheduler.shutdown(wait=False)
         _scheduler = None
+        set_runtime_setting("scheduler_enabled", "false")
         return {"running": False}
     _scheduler = create_scheduler()
     _scheduler.start()
+    set_runtime_setting("scheduler_enabled", "true")
     return {"running": True, "jobs": len(_scheduler.get_jobs())}
 
 

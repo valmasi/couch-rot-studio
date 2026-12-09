@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import subprocess
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,6 +21,7 @@ from .tts_engine import build_audio_track
 W, H = 1080, 1920
 
 
+@lru_cache(maxsize=32)
 def _load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
     candidates = [
         "C:/Windows/Fonts/impact.ttf",
@@ -102,6 +105,25 @@ def _draw_cartoon_mouth(
             [mx - mw // 2, my + mh // 3, mx + mw // 2, my + mh - 2],
             fill=(215, 92, 112, 255),
         )
+    return out
+
+
+def _draw_cartoon_blink(
+    sprite: Image.Image,
+    eye_anchor: List[float],
+    skin_rgb: Tuple[int, int, int],
+) -> Image.Image:
+    """Draw a crisp 3-frame cel-shaded eye blink so characters look alive even while listening."""
+    out = sprite.copy()
+    d = ImageDraw.Draw(out)
+    lx_f, rx_f, y_f, rx, ry = eye_anchor
+    w, h = out.size
+    ey = int(h * y_f)
+    rx_i, ry_i = int(rx), int(ry)
+    for xf in (lx_f, rx_f):
+        ex = int(w * xf)
+        d.ellipse([ex - rx_i, ey - ry_i, ex + rx_i, ey + ry_i], fill=(*skin_rgb, 255))
+        d.arc([ex - rx_i, ey - ry_i // 2, ex + rx_i, ey + ry_i], start=10, end=170, fill=(14, 14, 18, 255), width=max(2, ry_i // 3))
     return out
 
 
@@ -378,9 +400,12 @@ def render_short_video(
     candidate: Dict[str, Any],
     output_dir: Optional[Path] = None,
     fps: int = 30,
+    cleanup_wav: bool = True,
 ) -> Dict[str, Any]:
-    """Render a complete 1080x1920 30fps animated YouTube Short MP4 + WAV + Thumbnail."""
+    """Render a complete 1080x1920 30fps animated YouTube/TikTok Short MP4 + Thumbnail (-14 LUFS broadcast audio)."""
     rig_meta = prepare_all_sprites(force=False)
+    if "eye_anchor" not in rig_meta.get("JAX", {}):
+        rig_meta = prepare_all_sprites(force=True)
     out_dir = output_dir or (OUTPUT_DIR / f"candidate_{candidate.get('id', 'pilot')}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -432,6 +457,21 @@ def render_short_video(
         r, g, b = dim_rgb.split()
         sprites_dim[k] = Image.merge("RGBA", (r, g, b, sp.split()[3]))
 
+    # Pre-build blinked sprite variants + idle scaled cache for 2x+ faster frame compositing!
+    sprites_blink_bright: Dict[str, Image.Image] = {}
+    sprites_blink_dim: Dict[str, Image.Image] = {}
+    idle_scaled_cache: Dict[str, Image.Image] = {}
+    for k in CAST:
+        ea = char_rig[k].get("eye_anchor")
+        s_rgb = tuple(char_rig[k]["skin_rgb"])
+        sprites_blink_bright[k] = _draw_cartoon_blink(sprites_bright[k], ea, s_rgb) if ea else sprites_bright[k]
+        sprites_blink_dim[k] = _draw_cartoon_blink(sprites_dim[k], ea, s_rgb) if ea else sprites_dim[k]
+        if not is_band_gig:
+            sp0 = sprites_dim[k]
+            idle_scaled_cache[k] = sp0.resize((int(sp0.width * 0.84), int(sp0.height * 0.84)), Image.Resampling.BILINEAR)
+
+    blink_periods = {"JAX": (103, 17), "MILO": (127, 49), "ZOE": (113, 83)}
+
     # Stage positions: put the set's frontman center-stage on Band Gigs so each gig feels unique!
     if is_band_gig:
         frontman = gig_cfg["frontman"]
@@ -466,6 +506,8 @@ def render_short_video(
     cmd = [
         ffmpeg_exe,
         "-y",
+        "-threads",
+        "0",
         "-f",
         "rawvideo",
         "-vcodec",
@@ -480,10 +522,12 @@ def render_short_video(
         "pipe:0",
         "-i",
         str(audio_wav),
+        "-af",
+        "loudnorm=I=-14:TP=-1.2:LRA=9",
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        "veryfast",
         "-crf",
         "20",
         "-pix_fmt",
@@ -500,7 +544,9 @@ def render_short_video(
         str(video_mp4),
     ]
 
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    # Redirect stderr to temp file instead of OS pipe to prevent any Windows 4KB pipe deadlock
+    stderr_file = tempfile.TemporaryFile(mode="w+b")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=stderr_file)
     thumb_frame_idx = min(total_frames - 1, max(12, int(total_frames * 0.25)))
     saved_thumb = False
 
@@ -572,41 +618,50 @@ def render_short_video(
             for spk in draw_order:
                 is_speaking = (active_spk == "ALL") or (spk == active_spk)
                 amp = envelopes[spk][f] if f < len(envelopes[spk]) else 0.0
-                base_sp = sprites_bright[spk] if is_speaking else sprites_dim[spk]
+                period, phase_off = blink_periods[spk]
+                is_blinking = ((f + phase_off) % period) < 3 and active_emo not in {"shocked", "angry"}
+
+                if is_blinking:
+                    base_sp = sprites_blink_bright[spk] if is_speaking else sprites_blink_dim[spk]
+                else:
+                    base_sp = sprites_bright[spk] if is_speaking else sprites_dim[spk]
                 meta = char_rig[spk]
                 m_scale = float(meta.get("mouth_scale", 1.0))
 
-                # Animated open mouth when talking or singing (all 3 sing together on ALL chorus!)
-                if amp > 0.07:
-                    mx = int(base_sp.width * meta["mouth_frac"][0])
-                    my = int(base_sp.height * meta["mouth_frac"][1])
-                    emo_for_spk = active_emo if is_speaking else "neutral"
-                    sp = _draw_cartoon_mouth(
-                        base_sp, (mx, my), tuple(meta["skin_rgb"]), amp, emo_for_spk, mouth_scale=m_scale
-                    )
+                if not is_band_gig and not is_speaking and not is_blinking and amp <= 0.07 and spk in idle_scaled_cache:
+                    sp_resized = idle_scaled_cache[spk]
                 else:
-                    sp = base_sp
+                    # Animated open mouth when talking or singing (all 3 sing together on ALL chorus!)
+                    if amp > 0.07:
+                        mx = int(base_sp.width * meta["mouth_frac"][0])
+                        my = int(base_sp.height * meta["mouth_frac"][1])
+                        emo_for_spk = active_emo if is_speaking else "neutral"
+                        sp = _draw_cartoon_mouth(
+                            base_sp, (mx, my), tuple(meta["skin_rgb"]), amp, emo_for_spk, mouth_scale=m_scale
+                        )
+                    else:
+                        sp = base_sp
 
-                # Bounce + beat-locked rockstar headbang/groove on Band Gigs!
-                if is_band_gig:
-                    base_scale = (0.93 + amp * 0.05 + beat_val * 0.025) if is_speaking else (0.86 + beat_val * 0.02)
-                    stretch_y = 1.0 + amp * 0.035 + beat_val * 0.022
-                else:
-                    base_scale = 0.84 if not is_speaking else (0.94 + amp * 0.055)
-                    stretch_y = 1.0 + (amp * 0.045 if is_speaking else 0.01 * math.sin(t_sec * 2.3 + hash(spk) % 5))
-                stretch_x = 1.0 / (stretch_y ** 0.45)
+                    # Bounce + beat-locked rockstar headbang/groove on Band Gigs!
+                    if is_band_gig:
+                        base_scale = (0.93 + amp * 0.05 + beat_val * 0.025) if is_speaking else (0.86 + beat_val * 0.02)
+                        stretch_y = 1.0 + amp * 0.035 + beat_val * 0.022
+                    else:
+                        base_scale = 0.84 if not is_speaking else (0.94 + amp * 0.055)
+                        stretch_y = 1.0 + (amp * 0.045 if is_speaking else 0.01 * math.sin(t_sec * 2.3 + hash(spk) % 5))
+                    stretch_x = 1.0 / (stretch_y ** 0.45)
 
-                sw = max(10, int(sp.width * base_scale * stretch_x))
-                sh = max(10, int(sp.height * base_scale * stretch_y))
-                sp_resized = sp.resize((sw, sh), Image.Resampling.BILINEAR)
+                    sw = max(10, int(sp.width * base_scale * stretch_x))
+                    sh = max(10, int(sp.height * base_scale * stretch_y))
+                    sp_resized = sp.resize((sw, sh), Image.Resampling.BILINEAR)
 
-                # Energetic instrument rock sway on Band Gigs + speaking tilt
-                if is_band_gig:
-                    rock_sway = math.sin(t_sec * (gig_cfg["bpm"] / 60.0) * math.pi + hash(spk) % 3) * (3.4 if is_all_chorus else 2.1)
-                    sp_resized = sp_resized.rotate(rock_sway, resample=Image.Resampling.BILINEAR, expand=True)
-                elif is_speaking and amp > 0.15:
-                    tilt = math.sin(f * 0.55) * (3.2 if active_emo in {"unhinged", "angry"} else 1.8) * amp
-                    sp_resized = sp_resized.rotate(tilt, resample=Image.Resampling.BILINEAR, expand=True)
+                    # Energetic instrument rock sway on Band Gigs + speaking tilt
+                    if is_band_gig:
+                        rock_sway = math.sin(t_sec * (gig_cfg["bpm"] / 60.0) * math.pi + hash(spk) % 3) * (3.4 if is_all_chorus else 2.1)
+                        sp_resized = sp_resized.rotate(rock_sway, resample=Image.Resampling.BILINEAR, expand=True)
+                    elif is_speaking and amp > 0.15:
+                        tilt = math.sin(f * 0.55) * (3.2 if active_emo in {"unhinged", "angry"} else 1.8) * amp
+                        sp_resized = sp_resized.rotate(tilt, resample=Image.Resampling.BILINEAR, expand=True)
 
                 cx, cy = seat_centers[spk]
                 if is_band_gig:
@@ -687,17 +742,25 @@ def render_short_video(
 
         assert proc.stdin is not None
         proc.stdin.close()
-        stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
         ret = proc.wait()
+        stderr_file.seek(0)
+        stderr_out = stderr_file.read().decode("utf-8", errors="ignore")
         if ret != 0:
             raise RuntimeError(f"FFmpeg exited with code {ret}: {stderr_out}")
     finally:
         if proc.poll() is None:
             proc.kill()
+        stderr_file.close()
+
+    if cleanup_wav and video_mp4.exists() and video_mp4.stat().st_size > 50_000:
+        try:
+            audio_wav.unlink(missing_ok=True)
+        except Exception:
+            pass
 
     return {
         "video_path": str(video_mp4),
-        "audio_path": str(audio_wav),
+        "audio_path": str(audio_wav) if audio_wav.exists() else None,
         "thumbnail_path": str(thumb_png),
         "duration_sec": total_dur,
         "frames": total_frames,

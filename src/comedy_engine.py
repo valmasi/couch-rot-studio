@@ -139,13 +139,28 @@ def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict
     }
 
 
+def _rhyme_tail(line_text: str) -> str:
+    """Extract phonetic vowel-consonant ending of the last word to score couplet rhymes in Band Gig songs."""
+    import re
+    words = re.findall(r"[a-zA-Z]+", line_text.lower())
+    if not words:
+        return ""
+    last = words[-1]
+    # Strip silent trailing 'e' on 4+ char words and match final vowel cluster + coda
+    if len(last) >= 4 and last.endswith("e") and not last.endswith(("ee", "le", "ie")):
+        last = last[:-1]
+    m = re.search(r"[aeiouy]+[bcdfghjklmnpqrstvwxz]*$", last)
+    return m.group(0) if m else last[-2:]
+
+
 def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, float], List[str]]:
-    """Fast, ruthless heuristic scorer covering Shorts retention mechanics, pacing, and monetization safety."""
+    """Fast, ruthless heuristic scorer covering Shorts retention mechanics, rhyme/cadence, pacing, and safety."""
     lines = script.get("lines", [])
     full_text = " ".join(l["text"] for l in lines)
     lower_text = full_text.lower()
     words = full_text.split()
     word_count = len(words)
+    is_gig = script.get("episode_type") == "band_gig"
     notes: List[str] = []
 
     # 1. Monetization & ToS safety guardrail
@@ -155,18 +170,25 @@ def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, flo
             safety = 0.0
             notes.append(f"BLOCKED_SAFETY:{bad}")
 
-    # 2. Hook punch (first line length & immediate tension)
-    hook_score = 7.0
+    # 2. Hook punch (first line length, immediate tension & curiosity)
+    hook_score = 6.8
     if lines:
         first = lines[0]["text"]
         first_words = len(first.split())
-        if 6 <= first_words <= 18:
-            hook_score += 1.6
+        if 7 <= first_words <= 15:
+            hook_score += 1.7
+        elif 5 <= first_words <= 19:
+            hook_score += 1.1
         elif first_words > 24:
             hook_score -= 1.8
             notes.append("Hook too wordy (>24 words)")
-        if "?" in first or "!" in first or "—" in first or "..." in first:
-            hook_score += 0.7
+        if "?" in first:
+            hook_score += 0.85
+        elif "!" in first or "—" in first or ":" in first:
+            hook_score += 0.65
+        # Reward concrete numbers / specificity in hook
+        if any(ch.isdigit() for ch in first) or any(w in first.lower() for w in ("billionaire", "died", "four", "nine", "1885", "kidney", "immune")):
+            hook_score += 0.45
         for cliche in BANNED_AI_CLICHES:
             if cliche in first.lower():
                 hook_score -= 3.5
@@ -175,30 +197,45 @@ def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, flo
     # 3. Banter / Band harmony chemistry (all 3 friends participate + chorus unity on band gigs)
     speakers_present = {l["speaker"] for l in lines if l["speaker"] in CAST}
     has_all_chorus = any(l["speaker"] == "ALL" for l in lines)
-    chemistry = 6.2 + (1.2 if len(speakers_present) == 3 else (0.8 if has_all_chorus else -1.5))
-    if script.get("episode_type") == "band_gig" and has_all_chorus:
-        chemistry += 0.9
-    if 6 <= len(lines) <= 10:
-        chemistry += 1.3
+    chemistry = 6.1 + (1.2 if len(speakers_present) == 3 else (0.7 if has_all_chorus else -1.5))
+    if is_gig:
+        chorus_lines = sum(1 for l in lines if l["speaker"] == "ALL")
+        chemistry += min(1.3, chorus_lines * 0.42)
+    if 7 <= len(lines) <= 9:
+        chemistry += 1.15
     interrupt_count = sum(1 for l in lines if l.get("interrupt"))
-    chemistry += min(0.9, interrupt_count * 0.45)
+    chemistry += min(0.85, interrupt_count * 0.42)
 
-    # 4. Laugh density & production punch (SFX + visual cutaways + concise turns)
+    # 4. Laugh density, rhyme punch (for songs) & production dynamics
     sfx_count = sum(1 for l in lines if l.get("sfx", "none") != "none")
     cutaway_count = sum(1 for l in lines if l.get("cutaway"))
     avg_line_words = word_count / max(1, len(lines))
-    laugh_density = 6.5
-    if 10 <= avg_line_words <= 18:
-        laugh_density += 1.2
-    laugh_density += min(1.0, sfx_count * 0.25)
-    laugh_density += min(1.0, cutaway_count * 0.5)
+    laugh_density = 6.3
+    if 9 <= avg_line_words <= 15.5:
+        laugh_density += 1.25
+    laugh_density += min(0.95, sfx_count * 0.24)
+    laugh_density += min(1.05, cutaway_count * 0.48)
 
-    # 5. Dark wit originality (penalize AI clichés anywhere)
-    originality = 7.8
+    if is_gig and len(lines) >= 4:
+        # Score couplet phonetic rhyme tightness + meter consistency!
+        rhyme_hits = 0
+        pairs = 0
+        for p_idx in range(0, len(lines) - 1, 2):
+            t1 = _rhyme_tail(lines[p_idx]["text"])
+            t2 = _rhyme_tail(lines[p_idx + 1]["text"])
+            pairs += 1
+            if t1 and t2 and (t1 == t2 or t1[-2:] == t2[-2:]):
+                rhyme_hits += 1
+        rhyme_ratio = rhyme_hits / max(1, pairs)
+        laugh_density += rhyme_ratio * 1.15
+
+    # 5. Dark wit originality & lexical richness (penalize repetitive filler & clichés)
+    unique_ratio = len({w.lower().strip(".,!?\"'") for w in words}) / max(1, word_count)
+    originality = 6.9 + min(1.4, max(0.0, (unique_ratio - 0.55) * 4.2))
     cliche_hits = sum(1 for c in BANNED_AI_CLICHES if c in lower_text)
     originality -= cliche_hits * 1.8
-    if 75 <= word_count <= 130:
-        originality += 0.9
+    if 75 <= word_count <= 125:
+        originality += 0.85
     elif word_count < 55 or word_count > 155:
         originality -= 1.4
         notes.append(f"Duration out of Shorts sweet spot ({word_count} words)")

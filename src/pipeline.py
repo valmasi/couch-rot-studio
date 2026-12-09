@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +14,8 @@ from .db import get_conn, get_runtime_setting, init_db, utc_now
 from .tiktok_client import TIKTOK, format_tiktok_caption
 from .video_renderer import render_short_video
 from .youtube_client import YOUTUBE
+
+PIPELINE_LOCK = threading.RLock()
 
 
 def _load_candidate(candidate_id: int) -> Dict[str, Any]:
@@ -193,30 +197,82 @@ def publish_slot_to_tiktok(slot_id: int, poll_interval_sec: float = 3.0) -> Dict
     return res
 
 
-def retry_failed_tiktok_posts(max_slots: int = 3) -> List[Dict[str, Any]]:
-    """Hands-free retry sweep for any rendered slots whose TikTok upload failed transiently."""
+def reconcile_processing_tiktok_posts(max_slots: int = 10) -> List[Dict[str, Any]]:
+    """Poll TikTok status/fetch for any 'processing' uploads and update DB without re-uploading."""
     init_db()
     tt_status = TIKTOK.status()
-    if not (tt_status["auto_post"] and tt_status["ready_hands_free"]):
+    if not tt_status["oauth_connected"]:
         return []
 
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT s.id
-            FROM slots s
-            JOIN candidates c ON s.winner_candidate_id = c.id
-            WHERE c.video_path IS NOT NULL
-              AND s.tiktok_status IN ('failed', 'staged', 'pending')
-            ORDER BY s.id DESC
-            LIMIT ?
+            SELECT id, winner_candidate_id, tiktok_publish_id
+            FROM slots
+            WHERE tiktok_status = 'processing' AND tiktok_publish_id IS NOT NULL
+            ORDER BY id DESC LIMIT ?
             """,
             (max_slots,),
         ).fetchall()
 
+    updated: List[Dict[str, Any]] = []
+    for r in rows:
+        try:
+            chk = TIKTOK.check_publish_status(r["tiktok_publish_id"])
+            new_st = chk["status"]
+            if new_st != "processing":
+                now = utc_now()
+                with get_conn() as conn:
+                    conn.execute(
+                        """
+                        UPDATE slots
+                        SET tiktok_status = ?,
+                            tiktok_url = CASE WHEN ? != '' THEN ? ELSE tiktok_url END,
+                            tiktok_error = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (new_st, chk.get("tiktok_url", ""), chk.get("tiktok_url", ""), chk.get("error"), now, r["id"]),
+                    )
+                updated.append({"slot_id": r["id"], "new_status": new_st, "tiktok_state": chk["tiktok_state"]})
+        except Exception:
+            continue
+    return updated
+
+
+def retry_failed_tiktok_posts(max_slots: int = 2, max_attempts_per_slot: int = 3) -> List[Dict[str, Any]]:
+    """Hands-free retry sweep ONLY for recent transiently failed uploads (capped at 3 attempts, never dumps old history)."""
+    init_db()
+    reconcile_processing_tiktok_posts()
+
+    tt_status = TIKTOK.status()
+    if not (tt_status["auto_post"] and tt_status["ready_hands_free"]):
+        return []
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id,
+                   (SELECT COUNT(*) FROM tiktok_post_log l WHERE l.slot_id = s.id AND l.status = 'failed') AS fail_cnt
+            FROM slots s
+            JOIN candidates c ON s.winner_candidate_id = c.id
+            WHERE c.video_path IS NOT NULL
+              AND s.tiktok_status = 'failed'
+              AND s.created_at >= ?
+            ORDER BY s.id DESC
+            LIMIT ?
+            """,
+            (cutoff, max_slots * 2),
+        ).fetchall()
+
     results = []
     for r in rows:
+        if int(r["fail_cnt"]) >= max_attempts_per_slot:
+            continue
         results.append({"slot_id": r["id"], "result": publish_slot_to_tiktok(r["id"])})
+        if len(results) >= max_slots:
+            break
     return results
 
 
@@ -230,35 +286,48 @@ def run_slot_pipeline(
     episode_type: str = "couch",
     gig_style: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Full autonomous pipeline for one 2-hour slot: 3 candidates -> Judge -> Render Final MP4 -> Auto-Post TikTok & YouTube."""
-    init_db()
-    tournament = run_comedy_tournament(
-        slot_key=slot_key,
-        scheduled_for=scheduled_for,
-        custom_topic=custom_topic,
-        episode_type=episode_type,
-        gig_style=gig_style,
-    )
-    winner_id = tournament["winner_candidate_id"]
-    rendered = None
-    if render_winner and winner_id:
-        rendered = render_candidate_by_id(winner_id)
+    """Full autonomous pipeline for one daily slot: 3 candidates -> Judge -> Render Final MP4 -> Auto-Post TikTok & YouTube."""
+    with PIPELINE_LOCK:
+        init_db()
+        if slot_key:
+            with get_conn() as conn:
+                existing = conn.execute("SELECT id, winner_candidate_id FROM slots WHERE slot_key = ?", (slot_key,)).fetchone()
+            if existing and existing["winner_candidate_id"]:
+                cand = _load_candidate(existing["winner_candidate_id"])
+                return {
+                    "tournament": {"slot_id": existing["id"], "slot_key": slot_key, "winner_candidate_id": cand["id"], "candidates": [cand]},
+                    "rendered_winner": cand,
+                    "publish_result": None,
+                    "tiktok_result": {"status": "already_processed", "message": f"Slot {slot_key} already generated."},
+                }
 
-    publish_mode = get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging"
-    should_pub_yt = auto_publish if auto_publish is not None else (publish_mode == "live")
-    pub_result = None
-    if should_pub_yt and rendered:
-        pub_result = publish_slot_to_youtube(tournament["slot_id"], publish_at_iso=scheduled_for)
+        tournament = run_comedy_tournament(
+            slot_key=slot_key,
+            scheduled_for=scheduled_for,
+            custom_topic=custom_topic,
+            episode_type=episode_type,
+            gig_style=gig_style,
+        )
+        winner_id = tournament["winner_candidate_id"]
+        rendered = None
+        if render_winner and winner_id:
+            rendered = render_candidate_by_id(winner_id)
 
-    tt_cfg = TIKTOK.get_config()
-    should_pub_tt = auto_post_tiktok if auto_post_tiktok is not None else tt_cfg["auto_post"]
-    tiktok_result = None
-    if should_pub_tt and rendered:
-        tiktok_result = publish_slot_to_tiktok(tournament["slot_id"])
+        publish_mode = get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging"
+        should_pub_yt = auto_publish if auto_publish is not None else (publish_mode == "live")
+        pub_result = None
+        if should_pub_yt and rendered:
+            pub_result = publish_slot_to_youtube(tournament["slot_id"], publish_at_iso=scheduled_for)
 
-    return {
-        "tournament": tournament,
-        "rendered_winner": rendered,
-        "publish_result": pub_result,
-        "tiktok_result": tiktok_result,
-    }
+        tt_cfg = TIKTOK.get_config()
+        should_pub_tt = auto_post_tiktok if auto_post_tiktok is not None else tt_cfg["auto_post"]
+        tiktok_result = None
+        if should_pub_tt and rendered:
+            tiktok_result = publish_slot_to_tiktok(tournament["slot_id"])
+
+        return {
+            "tournament": tournament,
+            "rendered_winner": rendered,
+            "publish_result": pub_result,
+            "tiktok_result": tiktok_result,
+        }

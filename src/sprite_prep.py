@@ -23,6 +23,16 @@ DEFAULT_MOUTH_ANCHORS: Dict[str, Tuple[float, float]] = {
     "ZOE_BAND": (0.502, 0.312),
 }
 
+# Calibrated eye blink anchors: (left_x_frac, right_x_frac, y_frac, rx_px, ry_px)
+DEFAULT_EYE_ANCHORS: Dict[str, Tuple[float, float, float, int, int]] = {
+    "JAX": (0.535, 0.725, 0.365, 22, 11),
+    "MILO": (0.505, 0.720, 0.375, 20, 9),
+    "ZOE": (0.205, 0.415, 0.372, 22, 11),
+    "JAX_BAND": (0.440, 0.528, 0.190, 12, 6),
+    "MILO_BAND": (0.380, 0.492, 0.218, 12, 6),
+    "ZOE_BAND": (0.422, 0.562, 0.225, 13, 6),
+}
+
 
 def chroma_key_green(img: Image.Image) -> Image.Image:
     """Clean flood-fill green-screen removal + spill suppression for cartoon cel-shaded artwork."""
@@ -192,6 +202,7 @@ def prepare_all_sprites(force: bool = False) -> Dict[str, dict]:
                 "height": keyed.height,
                 "mouth_frac": list(mouth_frac),
                 "mouth_scale": mouth_scale,
+                "eye_anchor": list(DEFAULT_EYE_ANCHORS[char_key]),
                 "skin_rgb": list(skin_rgb),
             }
         else:

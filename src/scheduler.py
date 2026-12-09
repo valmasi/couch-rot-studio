@@ -5,6 +5,10 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None  # type: ignore[assignment]
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -12,18 +16,28 @@ from apscheduler.triggers.cron import CronTrigger
 from .config import SETTINGS, resolve_slot_gig_style
 from .db import init_db
 from .optimizer_agent import run_evolution_cycle, sync_live_youtube_analytics
-from .pipeline import retry_failed_tiktok_posts, run_slot_pipeline
+from .pipeline import reconcile_processing_tiktok_posts, retry_failed_tiktok_posts, run_slot_pipeline
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(message)s")
 log = logging.getLogger("couch_rot.scheduler")
 
 
+def _local_now() -> datetime:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo(SETTINGS.timezone))
+        except Exception:
+            pass
+    return datetime.now().astimezone()
+
+
 def _job_run_slot(slot_label: str) -> None:
-    now = datetime.now(timezone.utc)
-    gig_style = resolve_slot_gig_style(slot_label, for_date=now.date())
+    now_local = _local_now()
+    now_utc = datetime.now(timezone.utc)
+    gig_style = resolve_slot_gig_style(slot_label, for_date=now_local.date())
     ep_type = "band_gig" if gig_style else "couch"
-    slot_key = f"auto_{now.strftime('%Y%m%d')}_{slot_label.replace(':', '')}_{ep_type}"
-    publish_at = (now + timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    slot_key = f"auto_{now_local.strftime('%Y%m%d')}_{slot_label.replace(':', '')}_{ep_type}"
+    publish_at = (now_utc + timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z")
     log.info("Starting 3-candidate %s tournament for slot %s (gig=%s)...", ep_type, slot_key, gig_style or "none")
     try:
         res = run_slot_pipeline(
@@ -50,7 +64,10 @@ def _job_run_slot(slot_label: str) -> None:
 
 def _job_retry_tiktok() -> None:
     try:
-        retried = retry_failed_tiktok_posts(max_slots=3)
+        reconciled = reconcile_processing_tiktok_posts(max_slots=10)
+        if reconciled:
+            log.info("TikTok status reconciliation updated %d slot(s): %s", len(reconciled), reconciled)
+        retried = retry_failed_tiktok_posts(max_slots=2)
         if retried:
             log.info("TikTok auto-retry sweep processed %d slot(s).", len(retried))
     except Exception as exc:
@@ -69,7 +86,11 @@ def _job_optimize_channel() -> None:
 
 def create_scheduler() -> BackgroundScheduler:
     init_db()
-    sched = BackgroundScheduler(timezone=SETTINGS.timezone)
+    job_defaults = {"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600}
+    try:
+        sched = BackgroundScheduler(timezone=SETTINGS.timezone, job_defaults=job_defaults)
+    except Exception:
+        sched = BackgroundScheduler(job_defaults=job_defaults)
 
     # Register all 3 daily slots (each fires 25 minutes before target publish time so winner renders ahead!)
     for slot_hhmm in SETTINGS.schedule_slots:

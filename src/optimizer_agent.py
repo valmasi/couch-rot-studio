@@ -112,6 +112,8 @@ def record_analytics_and_learn(
     _update_bandit_arm("flavor", cand["flavor"], fitness, views, ret)
     _update_bandit_arm("hook_style", cand["hook_style"], fitness, views, ret)
     _update_bandit_arm("lead_character", cand["lead_character"], fitness, views, ret)
+    if cand["episode_type"] == "band_gig" and cand["gig_style"]:
+        _update_bandit_arm("gig_style", cand["gig_style"], fitness, views, ret)
 
     return {"candidate_id": candidate_id, "fitness_score": fitness, "source": source}
 

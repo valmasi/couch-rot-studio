@@ -380,6 +380,40 @@ class TikTokClient:
             time.sleep(poll_interval_sec)
         return last_data
 
+    def check_publish_status(self, publish_id: str) -> Dict[str, Any]:
+        """Single non-blocking status query to reconcile 'processing' uploads without re-uploading."""
+        access_token = self._get_valid_access_token()
+        if not access_token or not publish_id:
+            return {"status": "processing", "tiktok_state": "UNKNOWN"}
+        resp = httpx.post(
+            TIKTOK_STATUS_URL,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            json={"publish_id": publish_id},
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        data = resp.json().get("data", {})
+        st = str(data.get("status", "PROCESSING_UPLOAD")).upper()
+        pub_ids = data.get("publicaly_available_post_id") or []
+        tiktok_url = f"https://www.tiktok.com/video/{pub_ids[0]}" if pub_ids else ""
+        if st == "PUBLISH_COMPLETE":
+            norm = "published"
+        elif st == "SEND_TO_USER_INBOX":
+            norm = "inbox"
+        elif st == "FAILED":
+            norm = "failed"
+        else:
+            norm = "processing"
+        return {
+            "status": norm,
+            "tiktok_state": st,
+            "tiktok_url": tiktok_url,
+            "error": data.get("fail_reason") if norm == "failed" else None,
+        }
+
     def post_video_official(
         self,
         video_path: Path,
