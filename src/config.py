@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets"
@@ -38,7 +39,7 @@ load_dotenv_file()
 @dataclass
 class Settings:
     channel_name: str = "COUCH ROT"
-    channel_tagline: str = "Three friends. Zero survival instincts. Ten bad takes a day."
+    channel_tagline: str = "Three friends. Zero survival instincts. Three unhinged drops a day."
     target_audience: str = "18-25 Gen-Z & young millennials who love smart dark humor, chaotic friend banter, and rapid punchlines"
 
     llm_mode: str = os.getenv("LLM_MODE", "auto")
@@ -76,17 +77,32 @@ class Settings:
     def __post_init__(self) -> None:
         raw_slots = os.getenv(
             "SCHEDULE_SLOTS",
-            "06:00,08:00,10:00,12:00,14:00,16:00,18:00,20:00,22:00,00:00",
+            "10:00,16:00,22:00",
         )
         self.schedule_slots = [s.strip() for s in raw_slots.split(",") if s.strip()]
 
 
-# 3 out of the 10 daily slots are full Musical Band Gig Episodes (each on its own unique concert set!)
+# 3 Videos/Day Mix: 2 Couch Banter (10:00, 22:00) + 1 Live Band Gig (16:00 rotating across all 3 unique stages!)
+ROTATING_GIG_STYLES: List[str] = [
+    "punk_garage",     # Gig Set #1: Jax's Pop-Punk Basement Rock Stage
+    "synth_club",      # Gig Set #2: Milo's 80s Cyber-Synth Laser Club Stage
+    "rooftop_cypher",  # Gig Set #3: Zoe's Late-Night Rooftop Funk-Rap Stage
+]
+
 DAILY_BAND_GIG_SLOTS: Dict[str, str] = {
-    "10:00": "punk_garage",     # Gig #1: Jax's Pop-Punk Basement Rock Set
-    "16:00": "synth_club",      # Gig #2: Milo's 80s Cyber-Synth Laser Club Set
-    "22:00": "rooftop_cypher",  # Gig #3: Zoe's Late-Night Rooftop Funk-Rap Set
+    "16:00": "rotate",
 }
+
+
+def resolve_slot_gig_style(slot_hhmm: str, for_date: Optional[date] = None) -> Optional[str]:
+    """Return None for Couch Banter slots, or the active Band Gig stage ('punk_garage'|'synth_club'|'rooftop_cypher')."""
+    rule = DAILY_BAND_GIG_SLOTS.get(slot_hhmm)
+    if not rule:
+        return None
+    if rule == "rotate":
+        d = for_date or datetime.now().date()
+        return ROTATING_GIG_STYLES[d.toordinal() % len(ROTATING_GIG_STYLES)]
+    return rule
 
 
 SETTINGS = Settings()

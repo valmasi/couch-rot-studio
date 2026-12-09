@@ -1,8 +1,8 @@
 # COUCH ROT Studio — Autonomous Dark-Comedy YouTube Shorts Factory
 
-> **"Three friends. Zero survival instincts. Ten bad takes a day."**
+> **"Three friends. Zero survival instincts. Three unhinged drops a day."**
 
-An ultra-lean (**$0–$10/mo**), fully autonomous 2D-animated YouTube Shorts studio built for the **18–25 dark-comedy audience**. Every **2 hours (10 Shorts/day)**, the studio:
+An ultra-lean (**$0–$1/mo**), fully autonomous 2D-animated YouTube Shorts & TikTok studio built for the **18–25 dark-comedy audience**. **3 times every day** (`10:00` Couch Banter, `16:00` Rotating Live Band Gig Song across 3 unique concert stages, `22:00` Couch Banter), the studio:
 
 1. **Harvests live trends** (Google Trends, Reddit weird news/TIL, dark science/history) + samples 3 distinct comedy angles via **Thompson Sampling Multi-Armed Bandits**.
 2. **Writes 3 competing candidate scripts** across rotating comedy flavors (*Smart Unhinged*, *Maximum Chaos / Absurdist*, *Deadpan & Razor-Sharp*) and 8 smart genres.
@@ -32,7 +32,7 @@ Open **http://127.0.0.1:8787** in your browser!
 # Generate around a specific topic or breaking news headline
 .\.venv\Scripts\python.exe cli.py generate --topic "AI replacing entry-level jobs"
 
-# Run the 10-Shorts/day (every 2 hours) autonomous background daemon
+# Run the 3-Shorts/day (10:00 Couch, 16:00 Rotating Band Gig, 22:00 Couch) autonomous background daemon
 .\.venv\Scripts\python.exe cli.py schedule
 
 # Trigger a Self-Improving Agent evolution cycle
@@ -57,11 +57,11 @@ Every scheduled 2-hour run (and every manual `generate` run when `TIKTOK_AUTO_PO
 2. **Option B — Zero-Audit Webhook Bridge (`webhook`):**
    - Paste any **n8n / Make.com / Zapier / Upload-Post** webhook URL in Settings. Every run automatically POSTs `multipart/form-data` with the final `short.mp4`, formatted TikTok caption, title, and tags.
 
-### Budget Breakdown (10 Shorts/Day = 300 Published Shorts/Month, 900 Candidates/Month)
-| Mode | LLM Cost | Voice (TTS) | 2D Video Render | Monthly Total |
+### Budget Breakdown (3 Videos/Day = 90 Published Videos/Month, 270 Candidates/Month)
+| Mode | LLM Cost | Voice & Band Music | 2D Video Render | Monthly Total |
 | :--- | :--- | :--- | :--- | :--- |
-| **100% Free Local-First (Ollama)** | `$0.00` | `$0.00` (`edge-tts`) | `$0.00` (local FFmpeg/Pillow) | **`$0.00/mo`** |
-| **Ultra-Lean Cloud (Gemini 2.5 Flash)** | `~$0.60 – $2.50` | `$0.00` (`edge-tts`) | `$0.00` (local FFmpeg/Pillow) | **`~$1 – $3/mo`** |
+| **100% Free Local-First (Ollama)** | `$0.00` | `$0.00` (`edge-tts` + procedural DSP) | `$0.00` (local FFmpeg/Pillow) | **`$0.00/mo`** |
+| **Ultra-Lean Cloud (Gemini 2.5 Flash)** | `~$0.20 – $0.80` | `$0.00` (`edge-tts` + procedural DSP) | `$0.00` (local FFmpeg/Pillow) | **`<$1/mo`** |
 
 ### Enable 24/7 Auto-Start on Windows
 ```powershell

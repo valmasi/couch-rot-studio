@@ -117,7 +117,7 @@ def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict
         "title": str(seo.get("title") or f"{title} #shorts #darkhumor").strip()[:95],
         "description": str(
             seo.get("description")
-            or f"{title} — Jax, Milo, and Zoe ruin your sleep schedule. New COUCH ROT animated dark-comedy shorts every 2 hours."
+            or f"{title} — Jax, Milo, and Zoe ruin your sleep schedule. 3 new COUCH ROT animated dark-comedy drops every day."
         ).strip(),
         "tags": list(seo.get("tags") or ["dark humor", "dark comedy", "animated shorts", "couch rot", "funny friends"])[:15],
         "pinned_comment": str(

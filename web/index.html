@@ -186,7 +186,7 @@
       <div class="brand-badge">COUCH ROT</div>
       <div>
         <h1>Autonomous Dark-Comedy Shorts Studio</h1>
-        <small>3-Candidate Comedy Tournament • 10 Shorts/Day (Every 2 Hours) • Self-Improving Agent</small>
+        <small>3-Candidate Comedy Tournament • 3 Videos/Day (2 Couch + 1 Rotating Band Gig) • Self-Improving Agent</small>
       </div>
     </div>
     <div class="cast-strip" id="castStrip"></div>
@@ -204,7 +204,7 @@
       </select>
       <input id="customTopic" placeholder="Optional trend/celebrity/challenge to roast (leave blank to auto-harvest live news & trends)..." />
       <button class="btn" id="btnGen" onclick="generateSlot()">⚡ Generate 3 Candidates & Render Winner</button>
-      <button class="btn btn-ghost" id="btnSched" onclick="toggleScheduler()">🕒 Start 10x/Day Scheduler</button>
+      <button class="btn btn-ghost" id="btnSched" onclick="toggleScheduler()">🕒 Start 3x/Day Scheduler</button>
       <button class="btn btn-ghost" onclick="runEvolution()">🧬 Run Self-Improving Agent</button>
     </div>
 
@@ -277,7 +277,7 @@
           : `Zero-Cost Local Engine`;
 
       const schedBtn = document.getElementById('btnSched');
-      schedBtn.textContent = OVERVIEW.scheduler_running ? '🟢 10x/Day Scheduler ACTIVE (Click to Stop)' : '🕒 Start 10x/Day Scheduler';
+      schedBtn.textContent = OVERVIEW.scheduler_running ? '🟢 3x/Day Scheduler ACTIVE (Click to Stop)' : '🕒 Start 3x/Day Scheduler';
 
       document.getElementById('kpiGrid').innerHTML = `
         <div class="kpi">
@@ -288,7 +288,7 @@
         <div class="kpi">
           <div class="label">Shorts Rendered / Candidates</div>
           <div class="val">${OVERVIEW.counts.rendered_videos} <span style="font-size:15px;color:var(--muted)">/ ${OVERVIEW.counts.candidates}</span></div>
-          <div class="sub">3 candidates compete per 2-hour slot</div>
+          <div class="sub">3 candidates compete per daily slot</div>
         </div>
         <div class="kpi">
           <div class="label">Agent DNA Generation</div>
@@ -310,13 +310,16 @@
       `;
 
       const gigSlots = OVERVIEW.channel.daily_band_gig_slots || {};
+      const gigRules = OVERVIEW.channel.band_gig_rules || {};
       document.getElementById('scheduleStrip').innerHTML =
-        `<span style="color:var(--muted);font-size:12px;font-weight:700;align-self:center;margin-right:4px">10 DAILY SLOTS (7 COUCH + 3 LIVE BAND GIGS):</span>` +
+        `<span style="color:var(--muted);font-size:12px;font-weight:700;align-self:center;margin-right:4px">3 DAILY SLOTS (2 COUCH + 1 ROTATING LIVE BAND GIG):</span>` +
         OVERVIEW.channel.schedule_slots.map(s => {
           const g = gigSlots[s];
+          const isRot = gigRules[s] === 'rotate';
           const icon = g === 'punk_garage' ? '🎸 ' : (g === 'synth_club' ? '🎹 ' : (g === 'rooftop_cypher' ? '🎤 ' : '🛋️ '));
+          const label = g ? `${s} • ${g.replaceAll('_', ' ').toUpperCase()}${isRot ? ' (ROTATES DAILY)' : ''}` : `${s} • COUCH BANTER`;
           const style = g ? 'border-color:var(--jax);color:#facc15' : '';
-          return `<div class="slot-chip" style="${style}" title="${g ? 'Musical Band Gig (' + g + ')' : '3 AM Couch Banter'}">${icon}${s}</div>`;
+          return `<div class="slot-chip" style="${style}" title="${g ? 'Musical Band Gig (' + g + ')' : '3 AM Couch Banter'}">${icon}${label}</div>`;
         }).join('');
     }
 
@@ -523,7 +526,7 @@
               <label>LLM Mode</label>
               <select id="set_llm_mode">
                 <option value="auto" ${llm.mode==='auto'?'selected':''}>Auto (Gemini Flash if key set → Local Ollama $0 → Seed)</option>
-                <option value="gemini" ${llm.mode==='gemini'?'selected':''}>Gemini Flash Only (~$0.50-$3/mo at 30 scripts/day)</option>
+                <option value="gemini" ${llm.mode==='gemini'?'selected':''}>Gemini Flash Only (~$0.20-$0.80/mo at 9 scripts/day)</option>
                 <option value="ollama" ${llm.mode==='ollama'?'selected':''}>100% Free Local Ollama ($0/mo)</option>
                 <option value="local_seed" ${llm.mode==='local_seed'?'selected':''}>Offline Pilot Seed Engine ($0/mo)</option>
               </select>
@@ -618,7 +621,7 @@
 
     async function toggleScheduler() {
       const res = await fetch('/api/scheduler/toggle', { method: 'POST' }).then(r => r.json());
-      showToast(res.running ? `10x/Day Scheduler STARTED (${res.jobs} jobs)!` : 'Scheduler stopped.');
+      showToast(res.running ? `3x/Day Scheduler STARTED (${res.jobs} jobs)!` : 'Scheduler stopped.');
       await loadAll();
     }
 

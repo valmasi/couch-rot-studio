@@ -20,7 +20,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("dashboard", help="Launch the Local Review & Analytics Command Center (http://127.0.0.1:8787)")
-    sub.add_parser("schedule", help="Start the 10-Shorts-per-day (every 2 hours) autonomous daemon")
+    sub.add_parser("schedule", help="Start the 3-videos-per-day (2 Couch + 1 Rotating Band Gig) autonomous daemon")
     sub.add_parser("prep-sprites", help="Rebuild transparent 2D cast sprites from assets/raw/")
     sub.add_parser("auth-youtube", help="Run one-time YouTube OAuth2 sign-in flow")
     sub.add_parser("auth-tiktok", help="Run one-time TikTok OAuth2 sign-in flow (enables hands-free posting)")

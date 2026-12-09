@@ -12,7 +12,17 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import CAST, COMEDY_FLAVORS, DAILY_BAND_GIG_SLOTS, GENRES, OUTPUT_DIR, SETTINGS, SPRITES_DIR, WEB_DIR
+from .config import (
+    CAST,
+    COMEDY_FLAVORS,
+    DAILY_BAND_GIG_SLOTS,
+    GENRES,
+    OUTPUT_DIR,
+    SETTINGS,
+    SPRITES_DIR,
+    WEB_DIR,
+    resolve_slot_gig_style,
+)
 from .db import get_conn, get_cost_summary, get_runtime_setting, init_db, set_runtime_setting
 from .llm_router import ROUTER
 from .music_engine import GIG_SETS
@@ -106,7 +116,10 @@ def api_overview() -> Dict[str, Any]:
             "tagline": SETTINGS.channel_tagline,
             "audience": SETTINGS.target_audience,
             "schedule_slots": SETTINGS.schedule_slots,
-            "daily_band_gig_slots": DAILY_BAND_GIG_SLOTS,
+            "daily_band_gig_slots": {
+                s: resolve_slot_gig_style(s) for s in SETTINGS.schedule_slots if resolve_slot_gig_style(s)
+            },
+            "band_gig_rules": DAILY_BAND_GIG_SLOTS,
             "timezone": SETTINGS.timezone,
             "publish_mode": get_runtime_setting("publish_mode", SETTINGS.publish_mode) or "staging",
         },

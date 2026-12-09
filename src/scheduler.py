@@ -1,4 +1,4 @@
-"""10-Shorts-Per-Day (Every 2 Hours) Autonomous Scheduler + Self-Improving Agent Loop."""
+"""3-Shorts-Per-Day (2 Couch Banter + 1 Rotating Band Gig) Autonomous Scheduler + Self-Improving Agent Loop."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from .config import DAILY_BAND_GIG_SLOTS, SETTINGS
+from .config import SETTINGS, resolve_slot_gig_style
 from .db import init_db
 from .optimizer_agent import run_evolution_cycle, sync_live_youtube_analytics
 from .pipeline import retry_failed_tiktok_posts, run_slot_pipeline
@@ -20,7 +20,7 @@ log = logging.getLogger("couch_rot.scheduler")
 
 def _job_run_slot(slot_label: str) -> None:
     now = datetime.now(timezone.utc)
-    gig_style = DAILY_BAND_GIG_SLOTS.get(slot_label)
+    gig_style = resolve_slot_gig_style(slot_label, for_date=now.date())
     ep_type = "band_gig" if gig_style else "couch"
     slot_key = f"auto_{now.strftime('%Y%m%d')}_{slot_label.replace(':', '')}_{ep_type}"
     publish_at = (now + timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -71,7 +71,7 @@ def create_scheduler() -> BackgroundScheduler:
     init_db()
     sched = BackgroundScheduler(timezone=SETTINGS.timezone)
 
-    # Register all 10 daily slots (each fires 25 minutes before target publish time so winner renders ahead!)
+    # Register all 3 daily slots (each fires 25 minutes before target publish time so winner renders ahead!)
     for slot_hhmm in SETTINGS.schedule_slots:
         hh, mm = [int(x) for x in slot_hhmm.split(":")]
         fire_dt = datetime(2026, 1, 1, hh, mm) - timedelta(minutes=25)
@@ -104,7 +104,7 @@ def create_scheduler() -> BackgroundScheduler:
 def main() -> None:
     sched = create_scheduler()
     sched.start()
-    log.info("COUCH ROT 10x/day Autonomous Scheduler ONLINE (%d slots/day, tz=%s)", len(SETTINGS.schedule_slots), SETTINGS.timezone)
+    log.info("COUCH ROT 3x/day Autonomous Scheduler ONLINE (%d slots/day, tz=%s)", len(SETTINGS.schedule_slots), SETTINGS.timezone)
     for job in sched.get_jobs():
         log.info("  Scheduled job: %s -> next run %s", job.id, job.next_run_time)
     try:

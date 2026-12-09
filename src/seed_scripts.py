@@ -24,7 +24,7 @@ SEED_SCRIPTS: List[Dict[str, Any]] = [
         ],
         "seo": {
             "title": "If You Died Inside an IKEA... #shorts #darkhumor",
-            "description": "Jax, Milo, and Zoe solve the ultimate 3 AM IKEA survival question. Subscribe to COUCH ROT for 10 unhinged animated shorts every single day.",
+            "description": "Jax, Milo, and Zoe solve the ultimate 3 AM IKEA survival question. Subscribe to COUCH ROT for 3 unhinged animated shorts every single day.",
             "tags": ["dark humor", "ikea joke", "animated shorts", "funny friends", "couch rot", "3am conversations", "dark comedy"],
             "pinned_comment": "Be honest: which IKEA section are you haunting forever? 👇 (I'm claiming the Swedish meatball line)",
         },
@@ -48,7 +48,7 @@ SEED_SCRIPTS: List[Dict[str, Any]] = [
         ],
         "seo": {
             "title": "Your Immune System Wants to Blind You 💀 #shorts #darkscience",
-            "description": "Milo ruins eyeballs forever while Zoe destroys Jax's credit score. Welcome to COUCH ROT — smart dark comedy every 2 hours.",
+            "description": "Milo ruins eyeballs forever while Zoe destroys Jax's credit score. Welcome to COUCH ROT — 3 smart dark-comedy drops every day.",
             "tags": ["dark science", "creepy facts", "dark humor", "animated comedy", "immune system fact", "couch rot", "shorts"],
             "pinned_comment": "Wait till Milo tells you what your stomach acid is trying to do to your own ribs 💀 Drop the darkest science fact you know:",
         },
@@ -72,7 +72,7 @@ SEED_SCRIPTS: List[Dict[str, Any]] = [
         ],
         "seo": {
             "title": "The Fatal Flaw in Billionaire Bunkers 💀 #shorts #darkcomedy",
-            "description": "Why billionaire doomsday bunkers are basically free luxury Airbnbs for their bodyguards. COUCH ROT drops 10 unhinged shorts daily.",
+            "description": "Why billionaire doomsday bunkers are basically free luxury Airbnbs for their bodyguards. COUCH ROT drops 3 unhinged shorts daily.",
             "tags": ["billionaire bunker", "dark humor", "current affairs comedy", "animated podcast", "couch rot", "gen z humor"],
             "pinned_comment": "How many hours does a tech billionaire last in his own bunker before the security team promotes themselves? 👇",
         },
@@ -96,7 +96,7 @@ SEED_SCRIPTS: List[Dict[str, Any]] = [
         ],
         "seo": {
             "title": "Giving a Medieval Peasant One Energy Drink 💀 #shorts #comedy",
-            "description": "One sip of Sour Blue Raspberry and the Dark Ages are over. Subscribe to COUCH ROT for 3 AM animated chaos every 2 hours.",
+            "description": "One sip of Sour Blue Raspberry and the Dark Ages are over. Subscribe to COUCH ROT for 3 AM animated chaos 3x daily.",
             "tags": ["medieval peasant meme", "dark humor", "character impressions", "animated shorts", "funny banter", "couch rot"],
             "pinned_comment": "What ONE modern food or drink would instantly delete a 14th-century peasant? 👇",
         },
@@ -120,7 +120,7 @@ SEED_SCRIPTS: List[Dict[str, Any]] = [
         ],
         "seo": {
             "title": "How Much Would Your Best Friend Sell You For? 💀 #shorts",
-            "description": "Zoe finds out her exact market value on the couch at 3 AM. New animated dark-humor shorts every 2 hours on COUCH ROT.",
+            "description": "Zoe finds out her exact market value on the couch at 3 AM. 3 new animated dark-humor shorts daily on COUCH ROT.",
             "tags": ["roast", "dark humor", "best friend banter", "animated shorts", "funny trio", "couch rot"],
             "pinned_comment": "Tag the friend who would trade you for a PS5 and a McChicken without blinking 💀",
         },
