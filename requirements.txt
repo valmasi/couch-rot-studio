@@ -5,6 +5,7 @@ soundfile>=0.12.1
 scipy>=1.13.0
 imageio-ffmpeg>=0.5.1
 pillow>=10.4.0
+pymunk>=7.0.0
 numpy>=1.26.4
 fastapi>=0.115.0
 uvicorn>=0.30.6

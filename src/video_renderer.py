@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import tempfile
 from functools import lru_cache
@@ -13,6 +14,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
+from .arm_rig import render_character_arms_layer, simulate_character_arms
 from .character_animator import (
     RIG_JOINTS,
     composite_character_with_neocel_rim,
@@ -23,6 +25,12 @@ from .character_animator import (
 )
 from .config import CAST, OUTPUT_DIR, SPRITES_DIR
 from .music_engine import GIG_SETS, build_band_gig_audio_track
+from .physics_props import (
+    build_instrumentless_band_sprite,
+    plan_physics_cues,
+    render_physics_props_and_impacts,
+    simulate_pymunk_props,
+)
 from .sprite_prep import prepare_all_sprites
 from .tts_engine import build_audio_track
 
@@ -436,6 +444,7 @@ def render_short_video(
 
     audio_wav = Path(prebuilt_timeline["audio_path"]) if (prebuilt_timeline and prebuilt_timeline.get("audio_path")) else (out_dir / "master.wav")
     video_mp4 = out_dir / "short.mp4"
+    tmp_video_mp4 = out_dir / f"short_tmp_{os.getpid()}.mp4"
     thumb_png = out_dir / "thumbnail.png"
 
     is_band_gig = candidate.get("episode_type") == "band_gig"
@@ -486,14 +495,21 @@ def render_short_video(
         r, g, b = dim_rgb.split()
         sprites_dim[k] = Image.merge("RGBA", (r, g, b, sp.split()[3]))
 
-    # Pre-build blinked sprite variants with character-specific blink durations
+    # Pre-build blinked sprite variants + instrumentless drop variants for Band Gig Guitar/Mic drops!
     sprites_blink_bright: Dict[str, Image.Image] = {}
     sprites_blink_dim: Dict[str, Image.Image] = {}
+    sprites_dropped_bright: Dict[str, Image.Image] = {}
+    sprites_dropped_blink: Dict[str, Image.Image] = {}
     for k in CAST:
         ea = char_rig[k].get("eye_anchor")
         s_rgb = tuple(char_rig[k]["skin_rgb"])
         sprites_blink_bright[k] = _draw_cartoon_blink(sprites_bright[k], ea, s_rgb) if ea else sprites_bright[k]
         sprites_blink_dim[k] = _draw_cartoon_blink(sprites_dim[k], ea, s_rgb) if ea else sprites_dim[k]
+        if is_band_gig and k in {"JAX", "ZOE"}:
+            couch_sp = Image.open(rig_meta[k]["sprite_path"]).convert("RGBA")
+            dropped_sp = build_instrumentless_band_sprite(sprites_bright[k], couch_sp, k)
+            sprites_dropped_bright[k] = dropped_sp
+            sprites_dropped_blink[k] = _draw_cartoon_blink(dropped_sp, ea, s_rgb) if ea else dropped_sp
 
     # Personality-tuned blink cadence: (period_frames, phase_offset, closed_duration_frames)
     blink_periods = {
@@ -531,6 +547,35 @@ def render_short_video(
         gig_bpm=float(gig_cfg.get("bpm", 120.0)),
     )
 
+    # Plan & simulate 2-bone IK articulated arms/hands + 120 Hz Pymunk 2D rigid-body slapstick props!
+    physics_cues = plan_physics_cues(
+        candidate=candidate,
+        placed_lines=placed_lines,
+        sfx_events=sfx_events,
+        seat_centers=seat_centers,
+        total_dur=total_dur,
+        is_band_gig=is_band_gig,
+    )
+    arm_tracks = simulate_character_arms(
+        cast_trajectories=cast_trajectories,
+        placed_lines=placed_lines,
+        seat_centers=seat_centers,
+        physics_cues=physics_cues,
+        total_frames=total_frames,
+        fps=fps,
+        is_band_gig=is_band_gig,
+    )
+    physics_sim = simulate_pymunk_props(
+        candidate=candidate,
+        physics_cues=physics_cues,
+        cast_trajectories=cast_trajectories,
+        arm_tracks=arm_tracks,
+        seat_centers=seat_centers,
+        total_frames=total_frames,
+        fps=fps,
+        is_band_gig=is_band_gig,
+    )
+
     # Fonts
     font_sub = _load_font(62, bold=True)
     font_sub_pop = _load_font(74, bold=True)
@@ -538,6 +583,7 @@ def render_short_video(
     font_cutaway = _load_font(44, bold=True)
     font_brand = _load_font(28, bold=True)
     font_hook = _load_font(38, bold=True)
+    font_fx = _load_font(40, bold=True)
 
     # Damped spring camera director state: (pos, vel)
     cam_zoom, cam_vz = 1.0, 0.0
@@ -584,7 +630,7 @@ def render_short_video(
         "+faststart",
         "-loglevel",
         "error",
-        str(video_mp4),
+        str(tmp_video_mp4),
     ]
 
     # Redirect stderr to temp file instead of OS pipe to prevent any Windows 4KB pipe deadlock
@@ -609,9 +655,12 @@ def render_short_video(
             is_all_chorus = is_band_gig and (active_spk == "ALL" or (active_line and active_line.get("section") == "chorus"))
             beat_val = beat_pulse[f] if f < len(beat_pulse) else 0.0
 
-            # Camera target: wide stadium shot with kick-drum zoom pump during ALL choruses; punch-in on soloists!
-            if is_all_chorus:
-                target_zoom = 1.03 + beat_val * 0.045
+            # Pull out to wide ensemble action shot whenever a physical stunt (throw / slam / guitar drop) is in flight!
+            stunt_wide = any(-0.18 <= (t_sec - c["time"]) <= 1.25 for c in physics_cues)
+
+            # Camera target: wide stadium/action shot during ALL choruses & physics stunts; punch-in on soloists!
+            if stunt_wide or is_all_chorus:
+                target_zoom = 1.01 + (beat_val * 0.035 if is_all_chorus else 0.0)
                 target_fx = W / 2.0
                 target_fy = H / 2.0
             elif active_line and active_spk in seat_centers and (
@@ -650,6 +699,15 @@ def render_short_video(
                     if ev["sfx"] == "boom" and dt < 0.10:
                         flash_alpha = max(flash_alpha, int(75 * (1.0 - dt / 0.10)))
 
+            # Additional physical camera jolt on Pymunk couch-slam, head-bonk & guitar-drop floor impacts!
+            for imp_ev in physics_sim["impact_fx"]:
+                imp_age = f - imp_ev["frame"]
+                if 0 <= imp_age <= 7:
+                    imp_decay = (1.0 - imp_age / 7.0) ** 1.4
+                    jolt = 17.0 if imp_ev["kind"] == "SLAM_SHOCKWAVE" else 11.0
+                    shake_x += int(math.sin(f * 3.4) * jolt * imp_decay)
+                    shake_y += int(math.cos(f * 4.1) * jolt * imp_decay)
+
             # Build world stage (background + concert lights + 3 animated cast members)
             stage = bg_base.copy()
             if is_band_gig:
@@ -671,7 +729,10 @@ def render_short_video(
                 period, phase_off, blink_len = blink_periods[spk]
                 is_blinking = ((f + phase_off) % period) < blink_len and pose["brow_mood"] not in {"shocked", "angry"}
 
-                if is_blinking:
+                arm_st = arm_tracks[spk][f]
+                if arm_st.get("instrument_dropped") and spk in sprites_dropped_bright:
+                    base_sp = sprites_dropped_blink[spk] if is_blinking else sprites_dropped_bright[spk]
+                elif is_blinking:
                     base_sp = sprites_blink_bright[spk] if is_speaking else sprites_blink_dim[spk]
                 else:
                     base_sp = sprites_bright[spk] if is_speaking else sprites_dim[spk]
@@ -721,7 +782,18 @@ def render_short_video(
                 px = cx - warped.width // 2
                 py = cy - warped.height // 2 + bob_y
 
-                # 4. Neo-Cel Audio-Reactive Colored Rim-Light Halo + Comic Depth Pop Composite
+                # 4a. Articulated Upper-Arm Sleeve Layer BEHIND torso shoulder (seamless 2.5D socket!)
+                arm_active_vis = is_speaking or arm_st.get("instrument_dropped", False)
+                render_character_arms_layer(
+                    stage=stage,
+                    spk=spk,
+                    arm_state=arm_st,
+                    skin_rgb=skin_rgb,
+                    is_speaking=arm_active_vis,
+                    layer_pass="upper",
+                )
+
+                # 4b. Neo-Cel Audio-Reactive Colored Rim-Light Halo + Character Puppet Torso/Head
                 rim_rgb = (250, 204, 21) if (is_band_gig and active_spk == "ALL") else CAST[spk]["color_rgb"]
                 composite_character_with_neocel_rim(
                     stage=stage,
@@ -731,6 +803,16 @@ def render_short_video(
                     is_speaking=is_speaking,
                     amp=amp,
                     seat_x=cx,
+                )
+
+                # 5. Articulated Forearm + Bold Expressive Cartoon Hand Layer IN FRONT of chest!
+                render_character_arms_layer(
+                    stage=stage,
+                    spk=spk,
+                    arm_state=arm_st,
+                    skin_rgb=skin_rgb,
+                    is_speaking=arm_active_vis,
+                    layer_pass="fore",
                 )
 
                 # Floating musical notes above active singers during Band Gigs!
@@ -764,6 +846,9 @@ def render_short_video(
                         f,
                         CAST[spk]["color_rgb"],
                     )
+
+            # Render live Pymunk 2D rigid-body bouncing props, throw whoosh trails, couch-slam shockwaves & BONK bursts!
+            render_physics_props_and_impacts(stage, physics_sim, f, font_fx)
 
             # Apply dynamic camera zoom + shake crop onto stage
             crop_w = W / cam_zoom
@@ -806,7 +891,12 @@ def render_short_video(
                 saved_thumb = True
 
             assert proc.stdin is not None
-            proc.stdin.write(rgb_frame.tobytes())
+            try:
+                proc.stdin.write(rgb_frame.tobytes())
+            except OSError as exc:
+                stderr_file.seek(0)
+                err_txt = stderr_file.read().decode("utf-8", errors="ignore")
+                raise RuntimeError(f"FFmpeg pipe closed early ({exc}): {err_txt}") from exc
 
         assert proc.stdin is not None
         proc.stdin.close()
@@ -815,10 +905,23 @@ def render_short_video(
         stderr_out = stderr_file.read().decode("utf-8", errors="ignore")
         if ret != 0:
             raise RuntimeError(f"FFmpeg exited with code {ret}: {stderr_out}")
+
+        try:
+            os.replace(tmp_video_mp4, video_mp4)
+        except PermissionError:
+            # Windows open-handle fallback: keep side-by-side fresh MP4 so live browser stream never blocks!
+            alt_mp4 = out_dir / "short_v2.mp4"
+            os.replace(tmp_video_mp4, alt_mp4)
+            video_mp4 = alt_mp4
     finally:
         if proc.poll() is None:
             proc.kill()
         stderr_file.close()
+        if tmp_video_mp4.exists():
+            try:
+                tmp_video_mp4.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     if cleanup_wav and video_mp4.exists() and video_mp4.stat().st_size > 50_000:
         try:
