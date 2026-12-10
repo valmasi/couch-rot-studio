@@ -539,6 +539,7 @@ def build_band_gig_audio_track(
                 "text": ln["text"],
                 "emotion": ln.get("emotion", "unhinged" if is_chorus else "smug"),
                 "sfx": sfx_name,
+                "action": ln.get("action", "none"),
                 "cutaway": ln.get("cutaway"),
                 "start": round(start_sec, 4),
                 "end": round(end_sec, 4),

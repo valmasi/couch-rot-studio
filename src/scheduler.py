@@ -23,7 +23,7 @@ log = logging.getLogger("couch_rot.scheduler")
 
 
 def _local_now() -> datetime:
-    if ZoneInfo is not None:
+    if SETTINGS.timezone and SETTINGS.timezone.lower() != "local" and ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo(SETTINGS.timezone))
         except Exception:
@@ -87,9 +87,12 @@ def _job_optimize_channel() -> None:
 def create_scheduler() -> BackgroundScheduler:
     init_db()
     job_defaults = {"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600}
-    try:
-        sched = BackgroundScheduler(timezone=SETTINGS.timezone, job_defaults=job_defaults)
-    except Exception:
+    if SETTINGS.timezone and SETTINGS.timezone.lower() != "local":
+        try:
+            sched = BackgroundScheduler(timezone=SETTINGS.timezone, job_defaults=job_defaults)
+        except Exception:
+            sched = BackgroundScheduler(job_defaults=job_defaults)
+    else:
         sched = BackgroundScheduler(job_defaults=job_defaults)
 
     # Register all 3 daily slots (each fires 25 minutes before target publish time so winner renders ahead!)

@@ -15,6 +15,9 @@ from .config import (
     GENRES,
     HARD_SAFETY_BLOCKLIST,
     HOOK_STYLES,
+    INTERACTION_DYNAMICS,
+    OVERUSED_TROPE_CRUTCHES,
+    VALID_ACTIONS,
     VALID_EMOTIONS,
     VALID_SFX,
 )
@@ -50,14 +53,16 @@ def sample_arm(dimension: str, exclude: Optional[List[str]] = None) -> str:
 
 
 def select_three_distinct_angles() -> List[Dict[str, str]]:
-    """Pick 3 genuinely different comedy combos so the 3 candidates compete across flavor, genre, and hook."""
+    """Pick 3 genuinely different comedy combos across genre, flavor, hook, lead, AND human social dynamic."""
     used_genres: List[str] = []
     used_flavors: List[str] = []
     used_hooks: List[str] = []
     used_leads: List[str] = []
+    dyn_keys = list(INTERACTION_DYNAMICS.keys())
+    random.shuffle(dyn_keys)
     angles: List[Dict[str, str]] = []
 
-    for _ in range(3):
+    for idx in range(3):
         genre = sample_arm("genre", exclude=used_genres)
         flavor = sample_arm("flavor", exclude=used_flavors)
         hook = sample_arm("hook_style", exclude=used_hooks)
@@ -72,6 +77,7 @@ def select_three_distinct_angles() -> List[Dict[str, str]]:
                 "flavor": flavor,
                 "hook_style": hook,
                 "lead_character": lead,
+                "interaction_dynamic": dyn_keys[idx % len(dyn_keys)],
             }
         )
     return angles
@@ -97,11 +103,15 @@ def normalize_script(raw: Dict[str, Any], fallback_meta: Dict[str, str]) -> Dict
         sfx = str(item.get("sfx", "none")).lower().strip()
         if sfx not in VALID_SFX:
             sfx = "none"
+        action = str(item.get("action", "none")).lower().strip()
+        if action not in VALID_ACTIONS:
+            action = "none"
         entry: Dict[str, Any] = {
             "speaker": speaker,
             "text": text,
             "emotion": emotion,
             "sfx": sfx,
+            "action": action,
             "interrupt": bool(item.get("interrupt", False)),
         }
         if ep_type == "band_gig":
@@ -194,27 +204,41 @@ def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, flo
                 hook_score -= 3.5
                 notes.append(f"AI cliché in hook: '{cliche}'")
 
-    # 3. Banter / Band harmony chemistry (all 3 friends participate + chorus unity on band gigs)
+    # 3. Banter / Band harmony chemistry & natural human conversational rhythm
     speakers_present = {l["speaker"] for l in lines if l["speaker"] in CAST}
     has_all_chorus = any(l["speaker"] == "ALL" for l in lines)
     chemistry = 6.1 + (1.2 if len(speakers_present) == 3 else (0.7 if has_all_chorus else -1.5))
     if is_gig:
         chorus_lines = sum(1 for l in lines if l["speaker"] == "ALL")
         chemistry += min(1.3, chorus_lines * 0.42)
-    if 7 <= len(lines) <= 9:
-        chemistry += 1.15
+    if 7 <= len(lines) <= 10:
+        chemistry += 1.05
     interrupt_count = sum(1 for l in lines if l.get("interrupt"))
     chemistry += min(0.85, interrupt_count * 0.42)
 
-    # 4. Laugh density, rhyme punch (for songs) & production dynamics
+    # Reward human conversational burstiness (mixing crisp 2-6 word reactions with 11-18 word escalations!)
+    line_wc = [len(l["text"].split()) for l in lines]
+    if not is_gig and len(line_wc) >= 5:
+        mean_wc = sum(line_wc) / len(line_wc)
+        std_wc = math.sqrt(sum((x - mean_wc) ** 2 for x in line_wc) / len(line_wc))
+        has_short_dagger = any(2 <= x <= 6 for x in line_wc)
+        if std_wc >= 2.6:
+            chemistry += 0.55
+        if has_short_dagger:
+            chemistry += 0.45
+
+    # 4. Laugh density, rhyme punch (for songs), motivated physical actions & production dynamics
     sfx_count = sum(1 for l in lines if l.get("sfx", "none") != "none")
     cutaway_count = sum(1 for l in lines if l.get("cutaway"))
+    action_count = sum(1 for l in lines if l.get("action", "none") not in {"none", ""})
     avg_line_words = word_count / max(1, len(lines))
-    laugh_density = 6.3
-    if 9 <= avg_line_words <= 15.5:
-        laugh_density += 1.25
-    laugh_density += min(0.95, sfx_count * 0.24)
-    laugh_density += min(1.05, cutaway_count * 0.48)
+    laugh_density = 6.35
+    if 7.0 <= avg_line_words <= 15.5:
+        laugh_density += 1.15
+    laugh_density += min(0.90, sfx_count * 0.24)
+    laugh_density += min(1.00, cutaway_count * 0.48)
+    if 1 <= action_count <= 3:
+        laugh_density += 0.45
 
     if is_gig and len(lines) >= 4:
         # Score couplet phonetic rhyme tightness + meter consistency!
@@ -229,14 +253,36 @@ def deterministic_score_candidate(script: Dict[str, Any]) -> Tuple[Dict[str, flo
         rhyme_ratio = rhyme_hits / max(1, pairs)
         laugh_density += rhyme_ratio * 1.15
 
-    # 5. Dark wit originality & lexical richness (penalize repetitive filler & clichés)
+    # 5. Dark wit originality, topical integrity & anti-crutch guardrails
     unique_ratio = len({w.lower().strip(".,!?\"'") for w in words}) / max(1, word_count)
-    originality = 6.9 + min(1.4, max(0.0, (unique_ratio - 0.55) * 4.2))
+    originality = 7.0 + min(1.4, max(0.0, (unique_ratio - 0.55) * 4.2))
     cliche_hits = sum(1 for c in BANNED_AI_CLICHES if c in lower_text)
-    originality -= cliche_hits * 1.8
-    if 75 <= word_count <= 125:
-        originality += 0.85
-    elif word_count < 55 or word_count > 155:
+    originality -= cliche_hits * 1.9
+
+    # Penalize catchphrase spam ('bro' > 2x, 'statistically' > 1x) & recycled 'overdraft/iced matcha' crutches
+    import re as _re
+    bro_cnt = len(_re.findall(r"\bbro\b", lower_text))
+    stat_cnt = len(_re.findall(r"\bstatistically\b", lower_text))
+    if bro_cnt > 2:
+        originality -= (bro_cnt - 2) * 0.55
+        notes.append(f"Overused 'bro' ({bro_cnt}x)")
+    if stat_cnt > 1:
+        originality -= (stat_cnt - 1) * 0.65
+    topic_low = str(script.get("topic", "")).lower()
+    is_finance_topic = any(k in topic_low for k in ("bank", "rent", "crypto", "math", "money", "dollar", "$"))
+    for crutch in OVERUSED_TROPE_CRUTCHES:
+        if crutch in lower_text and not is_finance_topic:
+            originality -= 0.75
+            notes.append(f"Recycled crutch: '{crutch}'")
+
+    # Reward actual engagement with the assigned topic keywords!
+    topic_kws = [w.strip(".,!?\"'’s").lower() for w in topic_low.split() if len(w) >= 5]
+    if topic_kws and any(tk[:5] in lower_text for tk in topic_kws):
+        originality += 0.45
+
+    if 70 <= word_count <= 128:
+        originality += 0.80
+    elif word_count < 52 or word_count > 158:
         originality -= 1.4
         notes.append(f"Duration out of Shorts sweet spot ({word_count} words)")
 
@@ -299,34 +345,37 @@ def _build_writer_system_prompt(genome: Dict[str, Any]) -> str:
         f"- {k} ({v['archetype']}): {v['personality']}" for k, v in CAST.items()
     )
     rules_desc = "\n".join(f"  {i+1}. {r}" for i, r in enumerate(genome["rules"]))
-    return f"""You are the head comedy writer for "COUCH ROT", the sharpest, funniest dark-humor animated YouTube Shorts channel for 18-25 year olds.
+    return f"""You are the head comedy showrunner for "COUCH ROT" (Adult Swim / Smiling Friends / Atlanta / It's Always Sunny energy), the coolest, sharpest dark-humor animated Shorts channel for 18-25 year olds.
 
-THE TRIO (Three broke 20-something best friends on a stained thrift couch at 3 AM):
+THE TRIO (Three razor-sharp 20-something best friends on a thrift couch at 3 AM):
 {cast_desc}
 
 EVOLVED WRITING DNA (Generation {genome['generation']}):
 {rules_desc}
 
-STRICT COMEDY & FORMAT RULES:
-- Must actually make a sharp 21-year-old laugh out loud. ZERO corny dad jokes, ZERO corporate LinkedIn humor, ZERO "hey guys" intros.
-- Dark humor = morbid hypotheticals, terrifyingly true science/history, cynical takes on billionaires/AI/rent/current events, ruthless friend-group roasting, chaotic character impressions.
-- Stay YouTube-monetizable: NO slurs, NO self-harm encouragement, NO hate speech against protected groups. Punch up, punch at absurdity, and punch brutally at each other.
-- Write 7 to 9 rapid-fire dialogue lines (total 85 to 125 spoken words = ~28-38 seconds).
-- Include 2 punchy `cutaway` graphic card gags (short 3-6 word meme captions like "BALANCE: -$14.82" or "1885 RX: COCAINE + VIBES").
-- Use `sfx` from: none, boom, scratch, sting, bleep, rimshot, crickets, pop, whoosh (use 3-5 well-timed hits, don't spam).
+NATURAL HUMAN INTERACTION & ANTI-CRINGE LAWS:
+- Sound like REAL funny friends caught on a hot mic at 3 AM—NEVER like ChatGPT writing 'relatable Gen-Z tweets'.
+- VARY LINE RHYTHM: Mix 11-16 word crazy setups with razor-sharp 2-6 word human reaction daggers ("Say that again.", "Who hurt you?", "Hold on, let him cook.", "That is a felony."). Never write 8 identical-length fortune-cookie lines!
+- BREAK A-B-C PING-PONG: Let two friends gang up 2-on-1, validate a terrible idea and make it worse ('Yes-And into Hell'), or betray an alliance mid-argument.
+- ZERO RECYCLED CRUTCHES: Do NOT default every ending to "we can't pay rent / overdraft fee / iced matcha / credit score 17". Do NOT start every Jax line with "Bro" (max once per script) or every Milo line with "Statistically" / "Fun fact". Find fresh, specific, bizarre comedic imagery inside the actual topic!
+- Stay YouTube/TikTok monetizable: NO slurs, NO self-harm, NO punching down at real tragedy victims. Punch UP at hubris, weird science, history, corporate absurdity, and each other.
+- Write 7 to 9 dialogue lines (total 75 to 118 spoken words = ~27-36 seconds).
+- Include 2 punchy `cutaway` graphic card gags (3-6 word meme receipts).
+- Choreograph 1-2 motivated physical `action` stunts on peak lines from: `none`, `slam_couch`, `throw_at_jax`, `throw_at_milo`, `throw_at_zoe`, `point_accuse`, `glasses_push`, `facepalm`, `shrug` (leave other lines `"none"`).
+- Use `sfx` from: none, boom, scratch, sting, bleep, rimshot, crickets, pop, whoosh (3-4 surgical hits).
 - Use `emotion` from: neutral, smug, deadpan, shocked, angry, laughing, unhinged.
 - Set `"interrupt": true` on 1-2 lines where a friend cuts in mid-thought.
 
 Return ONLY valid JSON matching this exact schema:
 {{
-  "title": "Short punchy title under 55 chars",
+  "title": "Short punchy title under 52 chars",
   "topic": "Specific premise",
   "lines": [
-    {{"speaker": "JAX|MILO|ZOE", "text": "...", "emotion": "...", "sfx": "...", "interrupt": false, "cutaway": "OPTIONAL 3-6 WORD MEME CARD"}}
+    {{"speaker": "JAX|MILO|ZOE", "text": "...", "emotion": "...", "sfx": "none", "action": "none", "interrupt": false, "cutaway": "OPTIONAL 3-6 WORD CARD"}}
   ],
   "seo": {{
     "title": "Viral clickable Shorts title <= 65 chars with #shorts",
-    "description": "2-sentence Gen-Z description with searchable keywords",
+    "description": "2-sentence description with searchable keywords",
     "tags": ["8-12 targeted SEO tags"],
     "pinned_comment": "Funny provocative question to trigger comment wars"
   }}
@@ -336,31 +385,32 @@ Return ONLY valid JSON matching this exact schema:
 def _build_band_songwriter_system_prompt(genome: Dict[str, Any], gig_style: str) -> str:
     gig_cfg = GIG_SETS.get(gig_style, GIG_SETS["punk_garage"])
     cast_desc = "\n".join(f"- {k} ({v['archetype']}): {v['personality']}" for k, v in CAST.items())
-    return f"""You are the head musical comedy songwriter (Weird Al meets Lonely Island meets Bo Burnham meets Flight of the Conchords) for "COUCH ROT", a viral 2D-animated dark-comedy YouTube Shorts & TikTok channel for 18-25s.
+    drop_cue = "mic_drop" if gig_style == "rooftop_cypher" else "guitar_drop"
+    return f"""You are the head musical comedy songwriter (Lonely Island meets Bo Burnham meets Flight of the Conchords meets Gorillaz) for "COUCH ROT", a viral 2D-animated dark-comedy Shorts & TikTok band for 18-25s.
 
-THIS EPISODE IS A SPECIAL LIVE BAND GIG ON STAGE: "{gig_cfg['label']}" ({gig_cfg['bpm']} BPM, Frontman: {gig_cfg['frontman']}).
-Jax plays electric guitar, Milo plays neon keytar synth, and Zoe rocks the gold lead concert microphone!
+LIVE CONCERT SET: "{gig_cfg['label']}" ({gig_cfg['bpm']} BPM, Frontman: {gig_cfg['frontman']}).
+Jax shreds crimson Explorer guitar, Milo plays neon keytar synth, and Zoe rocks the vintage gold microphone!
 
 THE BAND:
 {cast_desc}
 
-SONGWRITING & COMEDY RULES:
-- Write an EXTREMELY FUNNY, energetic, rhyming roast song mocking today's viral news, celebrity drama, TikTok challenge, or internet trend!
-- Every couplet MUST RHYME cleanly with infectious rhythmic bounce (8 to 14 words per line so it sings tightly over 2 bars at {gig_cfg['bpm']} BPM!).
-- Structure (exactly 8 lines = ~30-36 seconds of pure energetic hook power):
-  * Lines 1-3: Solo `verse` lines (`JAX`, `ZOE`, `MILO` trading brutal rhyming setups)
-  * Lines 4-5: Explosive 3-part `chorus` where ALL THREE SING TOGETHER (`"speaker": "ALL"`, `"section": "chorus"`) — super catchy earworm hook!
-  * Lines 6-7: Solo `verse` lines escalating the roast + sneaking in a savage jab at one of the friends
-  * Line 8: Final knockout `chorus` punchline sung by `"ALL"` (`"section": "chorus"`)!
-- Include 2-3 hilarious `cutaway` stage screen graphic gags (3-6 words).
-- Stay YouTube/TikTok monetizable: punch up at celebrities, trends, billionaires, challenges, and absurdity — zero slurs or self-harm.
+SONGWRITING, COOLNESS & RHYME INTEGRITY RULES:
+- Write an EXTREMELY FUNNY, high-swagger, tightly rhyming roast song specifically mocking the assigned headline/trend!
+- Every couplet (1-2, 3-4, 5-6, 7-8) MUST RHYME cleanly with punchy multisyllabic or hard-consonant rhymes (8 to 13 words per line so it rides {gig_cfg['bpm']} BPM effortlessly without rushing!).
+- Structure (exactly 8 lines = ~30-35 seconds):
+  * Lines 1-3: Solo `verse` lines (`JAX`, `ZOE`, `MILO` trading hyper-specific rhyming setups mocking the story)
+  * Lines 4-5: Explosive 3-part `chorus` where ALL THREE BELT TOGETHER (`"speaker": "ALL"`, `"section": "chorus"`) — infectious anthem hook!
+  * Lines 6-7: Solo `verse` lines escalating the absurdity + sneaking in a dry personal stray at one of the bandmates
+  * Line 8: Final knockout `chorus` punchline sung by `"ALL"` (`"section": "chorus"`, `"action": "{drop_cue}"`) where the band drops the guitar/mic on stage!
+- ZERO lazy generic rhymes ("day/way/pay" three times in a row) and ZERO recycled "my debit card declined / rent is high" filler unless the news story itself is about finance!
+- Include 2-3 hilarious `cutaway` stage jumbotron gags (3-6 words).
 
 Return ONLY valid JSON:
 {{
-  "title": "Catchy song title under 50 chars",
-  "topic": "Specific news/celebrity/challenge being roasted",
+  "title": "Catchy song title under 48 chars",
+  "topic": "Specific news/celebrity/trend being roasted",
   "lines": [
-    {{"speaker": "JAX|MILO|ZOE|ALL", "section": "verse|chorus", "text": "Rhyming lyric line...", "emotion": "unhinged|laughing|smug|deadpan|angry", "sfx": "none|boom|pop|scratch|rimshot", "cutaway": "OPTIONAL STAGE JUMBOTRON GAG"}}
+    {{"speaker": "JAX|MILO|ZOE|ALL", "section": "verse|chorus", "text": "Rhyming lyric line...", "emotion": "unhinged|laughing|smug|deadpan|angry", "sfx": "none|boom|pop|scratch|rimshot", "action": "none|{drop_cue}|throw_at_milo", "cutaway": "OPTIONAL JUMBOTRON GAG"}}
   ],
   "seo": {{
     "title": "Viral song title <= 65 chars with #shorts #parodysong",
@@ -378,11 +428,15 @@ def _generate_single_candidate_llm(
     candidate_num: int,
     episode_type: str = "couch",
     gig_style: Optional[str] = None,
+    recent_titles: Optional[List[str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     flavor_info = COMEDY_FLAVORS[angle["flavor"]]
     genre_desc = GENRES[angle["genre"]]
     hook_desc = HOOK_STYLES[angle["hook_style"]]
+    dyn_key = angle.get("interaction_dynamic", "yes_and_escalation")
+    dyn_desc = INTERACTION_DYNAMICS.get(dyn_key, INTERACTION_DYNAMICS["yes_and_escalation"])
     seo_kw = ", ".join(genome["seo_keywords"][:8])
+    avoid_str = ", ".join((recent_titles or [])[:8]) or "None"
 
     if episode_type == "band_gig":
         g_style = gig_style or "punk_garage"
@@ -390,23 +444,27 @@ def _generate_single_candidate_llm(
         sys_p = _build_band_songwriter_system_prompt(genome, g_style)
         user_prompt = f"""Write Musical Roast Song Candidate #{candidate_num} for our live gig!
 - Stage & Musical Style: {g_info['label']} ({g_info['bpm']} BPM)
-- Trend / News / Celebrity / Challenge to Roast: "{topic}"
+- Specific News / Celebrity / Trend to Roast: "{topic}"
 - Comedy Flavor: {flavor_info['label']} — {flavor_info['description']}
+- Band Dynamic: {dyn_key.replace('_', ' ')} — {dyn_desc}
 - Opening Solo Singer: {g_info['frontman']}
-- Remember: Lines 4, 5, and 8 MUST have `"speaker": "ALL"` and `"section": "chorus"` so all 3 bandmates sing the chorus hook together! Make the rhymes razor-sharp and laugh-out-loud funny. Return strict JSON only."""
+- Recently Covered Titles (DO NOT REPEAT THESE): {avoid_str}
+- Remember: Lines 4, 5, and 8 MUST have `"speaker": "ALL"` and `"section": "chorus"`. Make the specific imagery, lyrics, and rhymes wildly funny and original. Return strict JSON only."""
     else:
         sys_p = _build_writer_system_prompt(genome)
-        user_prompt = f"""Write Candidate #{candidate_num} for our next YouTube Short.
+        user_prompt = f"""Write Candidate #{candidate_num} for our next animated Short.
 
 ASSIGNED COMEDY BRIEF:
 - Genre: {angle['genre']} — {genre_desc}
 - Comedy Flavor: {flavor_info['label']} — {flavor_info['description']} (Pacing: {flavor_info['pacing']})
+- Human Group Dynamic: {dyn_key.replace('_', ' ')} — {dyn_desc}
 - Hook Style: {angle['hook_style']} — {hook_desc}
-- Lead Speaker (must deliver Line 1): {angle['lead_character']}
-- Topic / Inspiration Seed: "{topic}" (twist this creatively — make it sharper, darker, and funnier!)
-- Target SEO Keywords to weave naturally into SEO package: {seo_kw}
+- Lead Speaker (delivers Line 1): {angle['lead_character']}
+- Specific Topic / Headline to Riff On: "{topic}"
+- Recently Covered Episodes (DO NOT REPEAT THESE JOKES OR ENDINGS): {avoid_str}
+- Target SEO Keywords: {seo_kw}
 
-Push your comedic boundaries. Make the punchlines sting with real wit and unexpected turns. Return strict JSON only."""
+Make the interaction feel genuinely human, effortlessly cool, and unpredictably funny—include at least one crisp 2-6 word deadpan reaction beat and 1-2 motivated physical `action` cues. Return strict JSON only."""
 
     data, backend = ROUTER.generate_json(
         system_prompt=sys_p,
@@ -454,9 +512,11 @@ def _llm_judge_tournament(candidates: List[Dict[str, Any]]) -> Optional[Dict[str
             f"=== CANDIDATE {idx}: {c['title']} ({c['genre']} / {c['flavor']}) ===\n{dialogue}\nTitle SEO: {c['seo']['title']}"
         )
 
-    system_prompt = """You are a brutally honest comedy showrunner (Adult Swim / stand-up roast comic + viral YouTube Shorts strategist for ages 18-25).
-You are judging 3 candidate Shorts scripts head-to-head. Only the FUNNIEST one gets published.
-Be ruthless: punish cringe, predictable punchlines, weak hooks, or AI-sounding phrasing. Reward genuine laugh-out-loud surprise, smart dark wit, authentic friend roasting, and instant hook power.
+    system_prompt = """You are a brutally honest comedy showrunner (Adult Swim / Smiling Friends / stand-up roast comic + viral Shorts director for ages 18-25).
+You are judging 3 candidate scripts head-to-head. Only the FUNNIEST, COOLEST, most HUMAN-SOUNDING one gets produced.
+Be ruthless:
+- Punish corny AI-sounding tweets, polite robotic A-B-C turn-taking, catchphrase spam ('Bro...' every line), or lazy recycled endings ('haha our rent is high / overdraft fee').
+- Reward natural human chemistry (short deadpan reaction beats, 2-on-1 dogpiles, 'Yes-And' spirals, sudden betrayals), hyper-specific bizarre imagery, effortless coolness, and genuine laugh-out-loud surprise.
 Return ONLY valid JSON:
 {
   "winner_index": 1,
@@ -547,7 +607,13 @@ def run_comedy_tournament(
             topic_seed = twists[idx - 1]
 
         script, backend = _generate_single_candidate_llm(
-            angle, topic_seed, genome, idx + 1, episode_type=episode_type, gig_style=gig_style
+            angle,
+            topic_seed,
+            genome,
+            idx + 1,
+            episode_type=episode_type,
+            gig_style=gig_style,
+            recent_titles=used_titles,
         )
         if script is None:
             script = _pick_seed_candidate(angle, used_titles, episode_type=episode_type, gig_style=gig_style)
@@ -599,8 +665,12 @@ def run_comedy_tournament(
             }
         )
 
-    # Rank descending by total_score
-    ranked = sorted(scored_candidates, key=lambda x: x["total_score"], reverse=True)
+    # Rank descending by total_score, preferring fresh live-LLM topical scripts over static local_seed fallbacks
+    ranked = sorted(
+        scored_candidates,
+        key=lambda x: (1 if (x["llm_backend"] != "local_seed" and x["total_score"] >= 65.0) else 0, x["total_score"]),
+        reverse=True,
+    )
     winner_idx = ranked[0]["candidate_index"]
     for rank_pos, item in enumerate(ranked, start=1):
         if not item["judge_roast"]:

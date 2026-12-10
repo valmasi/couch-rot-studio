@@ -304,16 +304,21 @@ def build_audio_track(
         if i > 0:
             prev_sfx = lines[i - 1].get("sfx", "none")
             prev_text = lines[i - 1].get("text", "")
+            prev_wc = len(prev_text.split())
+            cur_wc = len(line.get("text", "").split())
             if line.get("interrupt"):
                 # Snappy latch RIGHT as previous friend's word finishes (+0.05s) — feels like a cut-in with 0% overlap!
                 cursor_sec += 0.05
             elif prev_sfx in {"boom", "sting", "rimshot"}:
                 # Let the comedic punchline & SFX breathe so the laugh lands!
                 cursor_sec += 0.36
+            elif cur_wc <= 5 or prev_wc <= 5:
+                # Give crisp 2-5 word deadpan reaction daggers ('Say that again.', 'Who hurt you?') natural stand-up air!
+                cursor_sec += 0.28
             elif prev_text.endswith(("?", "!")):
-                cursor_sec += 0.26
+                cursor_sec += 0.25
             else:
-                cursor_sec += 0.21
+                cursor_sec += 0.20
 
         start_sec = cursor_sec
         end_sec = start_sec + dur
@@ -337,6 +342,7 @@ def build_audio_track(
                 "text": line["text"],
                 "emotion": line.get("emotion", "neutral"),
                 "sfx": sfx_name,
+                "action": line.get("action", "none"),
                 "interrupt": bool(line.get("interrupt", False)),
                 "cutaway": line.get("cutaway"),
                 "start": round(start_sec, 4),

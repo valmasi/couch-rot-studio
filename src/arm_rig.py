@@ -456,9 +456,29 @@ def simulate_character_arms(
                         hand_L = "ROCK_HORNS"
 
             elif not is_band_gig:
-                # Rich Conversational Couch Acting Gestures!
+                # Rich Conversational Couch Acting Gestures (+ Explicit Script `action` Directions!)
                 is_speaking = bool(pose["is_speaking"])
-                if is_speaking and amp > 0.07:
+                line_act = str(active_line.get("action") or "none").lower() if (active_line and is_speaking) else "none"
+
+                if line_act == "glasses_push":
+                    tgt_R_x, tgt_R_y = cx + 18.0 + lean_x, cy - 72.0
+                    hand_R, show_R = "POINT", True
+                elif line_act == "facepalm":
+                    tgt_L_x, tgt_L_y = cx - 38.0 + lean_x, cy - 58.0
+                    hand_L, show_L = "OPEN_GESTURE", True
+                elif line_act == "shrug":
+                    tgt_R_x, tgt_R_y = sh_R[0] + 72.0, sh_R[1] - 42.0
+                    tgt_L_x, tgt_L_y = sh_L[0] - 66.0, sh_L[1] - 38.0
+                    hand_L = hand_R = "PALM_SHRUG"
+                    show_L = show_R = True
+                elif line_act == "point_accuse":
+                    if spk == "ZOE":
+                        tgt_L_x, tgt_L_y = sh_L[0] - 88.0, sh_L[1] - 28.0
+                        hand_L, show_L = "POINT", True
+                    else:
+                        tgt_R_x, tgt_R_y = sh_R[0] + 88.0, sh_R[1] - 28.0
+                        hand_R, show_R = "POINT", True
+                elif is_speaking and amp > 0.07:
                     wave1 = math.sin(t_sec * 5.2 + idx_c) * 28.0 * (0.4 + amp * 0.8)
                     wave2 = math.cos(t_sec * 4.1 + idx_c) * 20.0 * amp
                     if spk == "JAX":

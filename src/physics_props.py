@@ -258,97 +258,123 @@ def plan_physics_cues(
 ) -> List[Dict[str, Any]]:
     """
     Choreograph hilarious, punchline-timed physical stunts for the episode:
-    - Couch Shorts: 1 FIST COUCH_SLAM (launching resting couch props!) + 1-2 ballistic prop THROWs!
-    - Band Gigs: 1 mid-gig stage prop THROW + climax rockstar GUITAR_DROP (Jax) or MIC_DROP (Zoe)!
+    1. First honors explicit script `"action"` stage directions written on the joke line
+       (`slam_couch`, `throw_at_jax|milo|zoe`, `guitar_drop`, `mic_drop`).
+    2. Supplements automatically if needed so every Couch Short & Band Gig has punchy physical comedy!
     """
     primary_prop, secondary_prop = choose_contextual_props(candidate)
     cues: List[Dict[str, Any]] = []
     if not placed_lines:
         return cues
 
-    if is_band_gig:
-        # 1. Mid-song high-energy prop toss across the stage lights
-        mid_line = placed_lines[min(len(placed_lines) - 1, len(placed_lines) // 2)]
-        thrower = "JAX" if mid_line.get("speaker") != "ZOE" else "ZOE"
-        target_char = "MILO" if thrower == "JAX" else "JAX"
-        cues.append(
-            {
-                "type": "THROW",
-                "actor": thrower,
-                "target_char": target_char,
-                "target_x": seat_centers[target_char][0],
-                "target_y": seat_centers[target_char][1] - 95,
-                "prop": primary_prop,
-                "time": round(float(mid_line["start"]) + 0.35, 3),
-            }
-        )
+    has_explicit_slam = False
+    has_explicit_throw = False
+    has_explicit_drop = False
 
-        # 2. Grand Finale Rockstar Instrument Drop on the climax chorus / final bar!
-        gig_style = candidate.get("gig_style") or "punk_garage"
-        last_ln = placed_lines[-1]
-        drop_t = max(1.5, min(total_dur - 1.55, float(last_ln["end"]) - 0.85))
-        if gig_style == "rooftop_cypher":
-            cues.append({"type": "MIC_DROP", "actor": "ZOE", "prop": "GOLD_VINTAGE_MIC", "time": round(drop_t, 3)})
-        else:
-            # Jax physically drops his Explorer Guitar (& Zoe also mic-drops 0.35s later on punk_garage!)
+    for ln in placed_lines:
+        act = str(ln.get("action") or "none").lower().strip()
+        spk = str(ln.get("speaker") or "JAX").upper()
+        actor = spk if spk in CAST else "JAX"
+        t_base = round(min(float(ln["end"]) - 0.16, float(ln["start"]) + 0.42), 3)
+
+        if act == "slam_couch" and not is_band_gig:
+            cues.append({"type": "COUCH_SLAM", "actor": actor, "prop": secondary_prop, "time": max(0.4, t_base)})
+            has_explicit_slam = True
+        elif act.startswith("throw_at_"):
+            tgt = act.replace("throw_at_", "").upper()
+            if tgt in CAST and tgt != actor:
+                cues.append(
+                    {
+                        "type": "THROW",
+                        "actor": actor,
+                        "target_char": tgt,
+                        "target_x": seat_centers[tgt][0],
+                        "target_y": seat_centers[tgt][1] - (95 if is_band_gig else 105),
+                        "prop": primary_prop,
+                        "time": max(0.45, t_base),
+                    }
+                )
+                has_explicit_throw = True
+        elif act == "guitar_drop" and is_band_gig:
+            drop_t = max(1.5, min(total_dur - 1.5, float(ln["end"]) - 0.80))
             cues.append({"type": "GUITAR_DROP", "actor": "JAX", "prop": "EXPLORER_GUITAR", "time": round(drop_t, 3)})
+            has_explicit_drop = True
+        elif act == "mic_drop" and is_band_gig:
+            drop_t = max(1.5, min(total_dur - 1.5, float(ln["end"]) - 0.80))
+            cues.append({"type": "MIC_DROP", "actor": "ZOE", "prop": "GOLD_VINTAGE_MIC", "time": round(drop_t, 3)})
+            has_explicit_drop = True
+
+    if is_band_gig:
+        if not has_explicit_throw:
+            mid_line = placed_lines[min(len(placed_lines) - 1, len(placed_lines) // 2)]
+            thrower = "JAX" if mid_line.get("speaker") != "ZOE" else "ZOE"
+            target_char = "MILO" if thrower == "JAX" else "JAX"
+            cues.append(
+                {
+                    "type": "THROW",
+                    "actor": thrower,
+                    "target_char": target_char,
+                    "target_x": seat_centers[target_char][0],
+                    "target_y": seat_centers[target_char][1] - 95,
+                    "prop": primary_prop,
+                    "time": round(float(mid_line["start"]) + 0.35, 3),
+                }
+            )
+
+        if not has_explicit_drop:
+            gig_style = candidate.get("gig_style") or "punk_garage"
+            last_ln = placed_lines[-1]
+            drop_t = max(1.5, min(total_dur - 1.55, float(last_ln["end"]) - 0.85))
+            if gig_style == "rooftop_cypher":
+                cues.append({"type": "MIC_DROP", "actor": "ZOE", "prop": "GOLD_VINTAGE_MIC", "time": round(drop_t, 3)})
+            else:
+                cues.append({"type": "GUITAR_DROP", "actor": "JAX", "prop": "EXPLORER_GUITAR", "time": round(drop_t, 3)})
         return sorted(cues, key=lambda c: c["time"])
 
-    # Couch Banter Choreography:
-    # Find best Jax line for COUCH_SLAM (prefer angry/unhinged/shocked or boom/sting SFX)
-    jax_lines = [ln for ln in placed_lines if ln["speaker"] == "JAX"]
-    slam_time = -10.0
-    if jax_lines:
-        best_slam = max(
-            jax_lines,
-            key=lambda ln: (
-                2.0 if ln.get("sfx") in {"boom", "sting"} else 0.0
+    # Couch Banter automatic supplement when script didn't specify explicit stunts:
+    slam_time = next((c["time"] for c in cues if c["type"] == "COUCH_SLAM"), -10.0)
+    if not has_explicit_slam:
+        jax_lines = [ln for ln in placed_lines if ln["speaker"] == "JAX"]
+        if jax_lines:
+            best_slam = max(
+                jax_lines,
+                key=lambda ln: (2.0 if ln.get("sfx") in {"boom", "sting"} else 0.0)
+                + (1.5 if ln.get("emotion") in {"angry", "unhinged", "shocked"} else 0.0)
+                + float(ln["index"]) * 0.1,
             )
-            + (1.5 if ln.get("emotion") in {"angry", "unhinged", "shocked"} else 0.0)
-            + float(ln["index"]) * 0.1,
-        )
-        slam_time = round(min(float(best_slam["end"]) - 0.18, float(best_slam["start"]) + 0.55), 3)
-        cues.append(
-            {
-                "type": "COUCH_SLAM",
-                "actor": "JAX",
-                "prop": secondary_prop,
-                "time": max(0.45, slam_time),
-            }
-        )
+            slam_time = round(min(float(best_slam["end"]) - 0.18, float(best_slam["start"]) + 0.55), 3)
+            cues.append({"type": "COUCH_SLAM", "actor": "JAX", "prop": secondary_prop, "time": max(0.45, slam_time)})
 
-    # Pick 1 punchy THROW on a different beat (>= 2.2s apart from COUCH_SLAM)
-    throw_candidates = [
-        ln
-        for ln in placed_lines
-        if ln["speaker"] in {"JAX", "ZOE"}
-        and abs((float(ln["start"]) + 0.45) - slam_time) >= 2.1
-    ]
-    if throw_candidates:
-        best_throw = max(
-            throw_candidates,
-            key=lambda ln: (1.8 if ln.get("emotion") in {"angry", "unhinged", "smug", "shocked"} else 0.5)
-            + (1.0 if ln.get("interrupt") else 0.0),
-        )
-        actor = best_throw["speaker"]
-        # Aim at whoever spoke just before, or Milo/Jax!
-        idx_ln = best_throw["index"]
-        if idx_ln > 0 and placed_lines[idx_ln - 1]["speaker"] in CAST and placed_lines[idx_ln - 1]["speaker"] != actor:
-            target_char = placed_lines[idx_ln - 1]["speaker"]
-        else:
-            target_char = "MILO" if actor == "JAX" else "JAX"
-
-        cues.append(
-            {
-                "type": "THROW",
-                "actor": actor,
-                "target_char": target_char,
-                "target_x": seat_centers[target_char][0],
-                "target_y": seat_centers[target_char][1] - 105,
-                "prop": primary_prop,
-                "time": round(float(best_throw["start"]) + 0.42, 3),
-            }
-        )
+    if not has_explicit_throw:
+        throw_candidates = [
+            ln
+            for ln in placed_lines
+            if ln["speaker"] in {"JAX", "ZOE"}
+            and abs((float(ln["start"]) + 0.45) - slam_time) >= 2.1
+        ]
+        if throw_candidates:
+            best_throw = max(
+                throw_candidates,
+                key=lambda ln: (1.8 if ln.get("emotion") in {"angry", "unhinged", "smug", "shocked"} else 0.5)
+                + (1.0 if ln.get("interrupt") else 0.0),
+            )
+            actor = best_throw["speaker"]
+            idx_ln = best_throw["index"]
+            if idx_ln > 0 and placed_lines[idx_ln - 1]["speaker"] in CAST and placed_lines[idx_ln - 1]["speaker"] != actor:
+                target_char = placed_lines[idx_ln - 1]["speaker"]
+            else:
+                target_char = "MILO" if actor == "JAX" else "JAX"
+            cues.append(
+                {
+                    "type": "THROW",
+                    "actor": actor,
+                    "target_char": target_char,
+                    "target_x": seat_centers[target_char][0],
+                    "target_y": seat_centers[target_char][1] - 105,
+                    "prop": primary_prop,
+                    "time": round(float(best_throw["start"]) + 0.42, 3),
+                }
+            )
 
     return sorted(cues, key=lambda c: c["time"])
 

@@ -56,7 +56,7 @@ class Settings:
     tts_engine: str = os.getenv("TTS_ENGINE", "kokoro")
     publish_mode: str = os.getenv("PUBLISH_MODE", "staging")
     schedule_slots: List[str] = None  # type: ignore[assignment]
-    timezone: str = os.getenv("TIMEZONE", "America/New_York")
+    timezone: str = os.getenv("TIMEZONE", "local")
 
     dashboard_host: str = os.getenv("DASHBOARD_HOST", "127.0.0.1")
     dashboard_port: int = int(os.getenv("DASHBOARD_PORT", "8787"))
@@ -130,9 +130,10 @@ CAST: Dict[str, Dict] = {
         "eye_offset": (0.02, -0.07),
         "sprite_file": "jax.png",
         "personality": (
-            "Confident, broke, borderline unhinged instigator who starts terrible hypotheticals "
-            "with 'Okay hear me out', has zero empathy, roasts his friends relentlessly, "
-            "and commits 100% to awful ideas and chaotic impressions."
+            "Delusionally confident street-lawyer instigator. Finds insane loopholes in everything from "
+            "self-checkout machines to historical treaties, treats catastrophic red flags like business "
+            "opportunities, has hyper-specific lore (Roman siege engines, Waffle House diplomacy, discontinued "
+            "2009 snacks), and commits 100% to terrible ideas. Never whiny—always offensively optimistic."
         ),
     },
     "MILO": {
@@ -153,9 +154,10 @@ CAST: Dict[str, Dict] = {
         "eye_offset": (0.0, -0.07),
         "sprite_file": "milo.png",
         "personality": (
-            "Exhausted, razor-sharp overeducated cynic with round glasses and deadpan British-dry delivery. "
-            "Drops horrifyingly accurate dark science, history, or current-affairs facts, dismantles Jax's "
-            "plans with brutal cold logic, and delivers devastating one-line takedowns."
+            "Sleep-deprived night-shift lab tech & grad-school dropout with round glasses and surgical "
+            "British-dry understatement. Drops unsettlingly specific real science, history, or economic "
+            "receipts like casual small talk, gets pettily competitive over tiny technicalities, and "
+            "quietly admits deeply weird personal habits with a totally straight face."
         ),
     },
     "ZOE": {
@@ -176,9 +178,10 @@ CAST: Dict[str, Dict] = {
         "eye_offset": (-0.02, -0.07),
         "sprite_file": "zoe.png",
         "personality": (
-            "Starts sounding like the voice of reason for 2 seconds, then drops the single darkest, "
-            "most out-of-pocket punchline in the room. Ruthless at mocking both guys, uncanny at "
-            "mimicking billionaires/influencers/NPCs, and turns every normal topic into dark chaos."
+            "Coolest, sharpest menace in the room. Never plays the boring nagging mom—instead she pretends "
+            "to agree with Jax for three seconds just to escalate his terrible idea off a cliff ('Yes-And into Hell'), "
+            "does spot-on character voice impressions (smiling HR executioners, cult gurus, billionaire PR coaches), "
+            "and lands effortless psychological kill-shots."
         ),
     },
 }
@@ -238,7 +241,19 @@ HOOK_STYLES: Dict[str, str] = {
     "hot_take_grenade": "Opens with a nuclear opinion on modern life/current affairs that instantly triggers comments",
 }
 
-# Banned AI clichés & monetization-safety guardrails
+# =============================================================================
+# NATURAL HUMAN SOCIAL INTERACTION DYNAMICS (Breaks robotic A-B-C turn-taking!)
+# =============================================================================
+INTERACTION_DYNAMICS: Dict[str, str] = {
+    "two_on_one_dogpile": "Two friends unexpectedly unite to cross-examine or gaslight the third friend until their logic collapses.",
+    "yes_and_escalation": "Nobody plays the boring scold—all three validate an awful premise and keep escalating it to absurd logical perfection.",
+    "alliance_betrayal": "One friend backs another's wild take, until one extra unhinged detail makes them immediately bail ('Nope, you lost me, you're on your own').",
+    "deadpan_confession": "Someone casually lets slip a deeply weird personal habit mid-topic and the other two stop everything to interrogate it.",
+    "dueling_impressions": "Two friends commit to rival character voices inside a bizarre scenario while the third deadpan-narrates.",
+    "cursed_receipts": "One friend drops a disturbingly real fact/headline and the trio spiral trying to exploit or survive it.",
+}
+
+# Banned AI clichés, Reddit-isms & monetization-safety guardrails
 BANNED_AI_CLICHES = [
     "buckle up",
     "let's dive in",
@@ -252,6 +267,23 @@ BANNED_AI_CLICHES = [
     "picture this",
     "imagine a world",
     "plot twist:",
+    "adulting",
+    "living rent free",
+    "main character energy",
+    "wasn't on my bingo card",
+    "sir this is a wendy",
+    "chaos ensues",
+    "tell me you're",
+]
+
+# Overused comedy crutches — penalized if repeated lazily outside actual finance topics
+OVERUSED_TROPE_CRUTCHES = [
+    "overdraft",
+    "iced matcha",
+    "planet fitness",
+    "raid shadow legends",
+    "credit score of seventeen",
+    "rent app",
 ]
 
 # Hard YouTube ToS / demonetization safety filter (keeps dark humor sharp, smart, and monetizable)
@@ -265,3 +297,16 @@ HARD_SAFETY_BLOCKLIST = [
 
 VALID_EMOTIONS = {"neutral", "smug", "deadpan", "shocked", "angry", "laughing", "unhinged"}
 VALID_SFX = {"none", "boom", "scratch", "sting", "bleep", "rimshot", "crickets", "pop", "whoosh"}
+VALID_ACTIONS = {
+    "none",
+    "slam_couch",
+    "throw_at_jax",
+    "throw_at_milo",
+    "throw_at_zoe",
+    "point_accuse",
+    "glasses_push",
+    "facepalm",
+    "shrug",
+    "guitar_drop",
+    "mic_drop",
+}

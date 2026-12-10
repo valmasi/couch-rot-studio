@@ -30,12 +30,12 @@ def get_conn() -> Iterator[sqlite3.Connection]:
 
 
 DEFAULT_GENOME_RULES = [
-    "Start in the middle of the conversation within the first 1.2 seconds — ZERO intros, ZERO greetings.",
-    "Keep total spoken length between 75 and 115 words (26 to 40 seconds) for peak Shorts completion >105%.",
-    "Every single line must either escalate the premise, drop a razor-sharp fact, or ruthlessly roast a friend.",
-    "Use punchy interruptions and realistic 20-something phrasing — never sound like a formal essay or clean sitcom.",
-    "Always end on a knockout punchline or seamless loop cue that triggers rewatches and comment debates.",
-    "Dark humor must be smart, punchy, and YouTube-monetizable: punch at systems, absurdity, human flaws, dark science/history, and each other — never slurs or self-harm.",
+    "Drop straight into the middle of an unhinged 3 AM thought within 1.0 second — ZERO intros, ZERO 'hey guys'.",
+    "Vary human line lengths naturally: pair 11-16 word crazy setups with razor-sharp 2-5 word deadpan reaction daggers ('Say that again.', 'Who hurt you?', 'Hold on, let him cook.').",
+    "Break robotic A-B-C turn-taking: use 2-on-1 friend dogpiles, 'Yes-And into Hell' escalations, and sudden mid-argument betrayals.",
+    "Never default to lazy 'my bank account is negative / rent is high / iced matcha' endings — pull bizarre, hyper-specific imagery straight from the topic.",
+    "Choreograph 1-2 motivated physical `action` cues (`slam_couch`, `throw_at_milo`, `glasses_push`, `facepalm`, `guitar_drop`) right on peak emotional turns.",
+    "Keep dark humor effortless, cool, and monetizable: punch UP at hubris, weird science, history, tech absurdity, and each other — never slurs or tragedy victims.",
 ]
 
 

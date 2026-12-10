@@ -1,9 +1,11 @@
-"""Ultra-Lean Multi-Backend LLM Router: Gemini Flash -> Local Ollama -> OpenAI-Compat -> Built-in Seed Fallback."""
+"""Ultra-Lean Multi-Backend LLM Router: Gemini Flash -> OpenAI-Compat -> Local Ollama -> Free Zero-Key Cloud LLM -> Seed Bank."""
 
 from __future__ import annotations
 
 import json
+import random
 import re
+import time
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -14,6 +16,8 @@ from .db import get_runtime_setting, log_cost
 # Approximate pricing per 1M tokens (USD) for transparent budget tracking
 GEMINI_FLASH_IN_PER_M = 0.15
 GEMINI_FLASH_OUT_PER_M = 0.60
+POLLINATIONS_OPENAI_URL = "https://text.pollinations.ai/openai"
+_LAST_FREE_LLM_TS = 0.0
 
 
 def _extract_json_block(text: str) -> Optional[Any]:
@@ -72,6 +76,7 @@ class LLMRouter:
             "ollama_model": cfg["ollama_model"],
             "ollama_models": ollama_models,
             "openai_compat_configured": bool(cfg["openai_compat_base_url"] and cfg["openai_compat_api_key"]),
+            "free_cloud_llm_ready": True,
             "local_seed_ready": True,
         }
 
@@ -93,15 +98,18 @@ class LLMRouter:
             order = ["ollama"]
         elif mode == "openai_compat":
             order = ["openai_compat"]
+        elif mode == "pollinations_free":
+            order = ["pollinations_free"]
         elif mode == "local_seed":
             return None, "local_seed"
         else:
-            # 'auto' mode: Gemini (if key set) -> local Ollama ($0) -> OpenAI-compat -> local_seed
+            # 'auto' mode: Gemini (if key set) -> OpenAI-compat -> local Ollama ($0) -> Free Cloud LLM ($0) -> local_seed
             if cfg["gemini_api_key"]:
                 order.append("gemini")
-            order.append("ollama")
             if cfg["openai_compat_base_url"] and cfg["openai_compat_api_key"]:
                 order.append("openai_compat")
+            order.append("ollama")
+            order.append("pollinations_free")
 
         for backend in order:
             try:
@@ -117,6 +125,10 @@ class LLMRouter:
                     res = self._call_openai_compat(cfg, system_prompt, user_prompt, operation, temperature)
                     if res is not None:
                         return res, f"openai_compat:{cfg['openai_compat_model']}"
+                elif backend == "pollinations_free":
+                    res, model_used = self._call_pollinations_free(system_prompt, user_prompt, operation, temperature)
+                    if res is not None:
+                        return res, f"free_llm:{model_used}"
             except Exception:
                 continue
 
@@ -218,6 +230,54 @@ class LLMRouter:
         usd = ((in_tok + out_tok) / 1_000_000) * 0.15
         log_cost("openai_compat", model, operation, in_tok, out_tok, usd)
         return _extract_json_block(text)
+
+    def _call_pollinations_free(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        operation: str,
+        temperature: float,
+    ) -> Tuple[Optional[Any], str]:
+        """Zero-cost ($0.00), zero-API-key cloud OpenAI-compatible JSON writers' room with polite burst pacing & 429 retry."""
+        global _LAST_FREE_LLM_TS
+        min_gap = 4.2
+        elapsed = time.time() - _LAST_FREE_LLM_TS
+        if elapsed < min_gap:
+            time.sleep(min_gap - elapsed)
+
+        for attempt in range(3):
+            payload = {
+                "model": "openai",
+                "seed": random.randint(1, 999999),
+                "temperature": min(1.0, max(0.2, temperature)),
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+            try:
+                r = httpx.post(POLLINATIONS_OPENAI_URL, json=payload, timeout=45.0, follow_redirects=True)
+                _LAST_FREE_LLM_TS = time.time()
+                if r.status_code in {429, 502, 503, 504}:
+                    time.sleep(6.0 * (attempt + 1))
+                    continue
+                r.raise_for_status()
+                data = r.json()
+                text = data["choices"][0]["message"]["content"]
+                model_used = str(data.get("model") or "openai-free")
+                parsed = _extract_json_block(text)
+                if parsed is not None:
+                    in_tok = len(system_prompt + user_prompt) // 4
+                    out_tok = len(text) // 4
+                    log_cost("free_cloud_llm", model_used, operation, in_tok, out_tok, 0.0)
+                    return parsed, model_used
+            except Exception:
+                _LAST_FREE_LLM_TS = time.time()
+                if attempt < 2:
+                    time.sleep(5.5 * (attempt + 1))
+                    continue
+        return None, "free_unavailable"
 
 
 ROUTER = LLMRouter()
