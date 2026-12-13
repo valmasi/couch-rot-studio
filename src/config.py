@@ -74,6 +74,28 @@ class Settings:
     tiktok_webhook_url: str = os.getenv("TIKTOK_WEBHOOK_URL", "")
     tiktok_webhook_secret: str = os.getenv("TIKTOK_WEBHOOK_SECRET", "")
 
+    # Meta (Instagram Reels + Facebook Page Reels) Hands-Free Auto-Posting ($0 Official Graph API + Optional Webhooks)
+    meta_graph_version: str = os.getenv("META_GRAPH_VERSION", "v22.0")
+    meta_app_id: str = os.getenv("META_APP_ID", "")
+    meta_app_secret: str = os.getenv("META_APP_SECRET", "")
+    meta_redirect_uri: str = os.getenv("META_REDIRECT_URI", "http://127.0.0.1:8787/api/meta/oauth/callback")
+    meta_token_path: Path = ROOT_DIR / os.getenv("META_TOKEN_PATH", "data/meta_token.json")
+    meta_public_video_base_url: str = os.getenv("META_PUBLIC_VIDEO_BASE_URL", "")
+
+    instagram_auto_post: bool = os.getenv("INSTAGRAM_AUTO_POST", "true").lower() in {"1", "true", "yes", "on"}
+    instagram_post_mode: str = os.getenv("INSTAGRAM_POST_MODE", "official")  # official | webhook
+    instagram_webhook_url: str = os.getenv("INSTAGRAM_WEBHOOK_URL", "")
+    instagram_webhook_secret: str = os.getenv("INSTAGRAM_WEBHOOK_SECRET", "")
+
+    facebook_auto_post: bool = os.getenv("FACEBOOK_AUTO_POST", "true").lower() in {"1", "true", "yes", "on"}
+    facebook_post_mode: str = os.getenv("FACEBOOK_POST_MODE", "official")  # official | webhook
+    facebook_webhook_url: str = os.getenv("FACEBOOK_WEBHOOK_URL", "")
+    facebook_webhook_secret: str = os.getenv("FACEBOOK_WEBHOOK_SECRET", "")
+
+    # Retry Control Gate Defaults (3 total attempts across staggered time windows: T+0m, T+15m, T+75m)
+    deploy_max_attempts: int = int(os.getenv("DEPLOY_MAX_ATTEMPTS", "3"))
+    deploy_retry_delays_minutes: str = os.getenv("DEPLOY_RETRY_DELAYS_MINUTES", "15,60")
+
     def __post_init__(self) -> None:
         raw_slots = os.getenv(
             "SCHEDULE_SLOTS",

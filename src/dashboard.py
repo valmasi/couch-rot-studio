@@ -25,6 +25,7 @@ from .config import (
 )
 from .db import get_conn, get_cost_summary, get_runtime_setting, init_db, set_runtime_setting
 from .llm_router import ROUTER
+from .meta_client import BlockedMetaAccountError, META
 from .music_engine import GIG_SETS
 from .optimizer_agent import (
     get_optimizer_snapshot,
@@ -34,12 +35,16 @@ from .optimizer_agent import (
 )
 from .pipeline import (
     override_slot_winner,
+    process_due_meta_retries,
+    publish_slot_to_facebook,
+    publish_slot_to_instagram,
     publish_slot_to_tiktok,
     publish_slot_to_youtube,
     reconcile_processing_tiktok_posts,
     render_candidate_by_id,
     run_slot_pipeline,
 )
+from .publish_gates import PUBLISH_ENGINE
 from .scheduler import create_scheduler
 from .sprite_prep import prepare_all_sprites
 from .tiktok_client import BlockedTikTokAccountError, TIKTOK
@@ -80,6 +85,31 @@ class SettingsUpdate(BaseModel):
     tiktok_webhook_secret: Optional[str] = None
     tiktok_target_username: Optional[str] = None
     tiktok_blocked_accounts: Optional[str] = None
+    meta_app_id: Optional[str] = None
+    meta_app_secret: Optional[str] = None
+    meta_redirect_uri: Optional[str] = None
+    meta_public_video_base_url: Optional[str] = None
+    meta_blocked_accounts: Optional[str] = None
+    instagram_auto_post: Optional[str] = None
+    instagram_post_mode: Optional[str] = None
+    instagram_webhook_url: Optional[str] = None
+    instagram_webhook_secret: Optional[str] = None
+    instagram_target_username: Optional[str] = None
+    facebook_auto_post: Optional[str] = None
+    facebook_post_mode: Optional[str] = None
+    facebook_webhook_url: Optional[str] = None
+    facebook_webhook_secret: Optional[str] = None
+    facebook_target_page_id: Optional[str] = None
+    deploy_max_attempts: Optional[str] = None
+    deploy_retry_delays_minutes: Optional[str] = None
+
+
+class MetaTokenConnectRequest(BaseModel):
+    access_token: str
+
+
+class MetaPageSelectRequest(BaseModel):
+    page_id: str
 
 
 def _rel_media_url(path_str: Optional[str]) -> Optional[str]:
@@ -100,6 +130,10 @@ def _startup() -> None:
     prepare_all_sprites(force=False)
     try:
         reconcile_processing_tiktok_posts()
+    except Exception:
+        pass
+    try:
+        process_due_meta_retries(max_jobs=6)
     except Exception:
         pass
     # Auto-start 3x/day scheduler across restarts unless explicitly paused by user
@@ -154,6 +188,8 @@ def api_overview() -> Dict[str, Any]:
         "voice_engine": "Multilingual v2 HD Actors ($0) + Comedy Laughs",
         "youtube": YOUTUBE.status(),
         "tiktok": TIKTOK.status(),
+        "meta": META.status(),
+        "deploy_queue": PUBLISH_ENGINE.get_queue_snapshot(limit=25),
         "costs": get_cost_summary(),
         "scheduler_running": bool(_scheduler and _scheduler.running),
         "cast": {k: {"name": v["name"], "archetype": v["archetype"], "color": v["color_hex"], "sprite": f"/media/sprites/{v['sprite_file']}"} for k, v in CAST.items()},
@@ -210,6 +246,12 @@ def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
                         "analytics": dict(analytics) if analytics else None,
                     }
                 )
+            jobs_rows = conn.execute(
+                "SELECT platform, status, attempt_count, max_attempts, next_retry_at, last_error, last_error_code, error_class, remote_url FROM publish_jobs WHERE slot_id = ?",
+                (s["id"],),
+            ).fetchall()
+            jobs_by_plat = {jr["platform"]: dict(jr) for jr in jobs_rows}
+
             out.append(
                 {
                     "id": s["id"],
@@ -227,6 +269,17 @@ def api_slots(limit: int = 20) -> List[Dict[str, Any]]:
                     "tiktok_url": s["tiktok_url"],
                     "tiktok_error": s["tiktok_error"],
                     "tiktok_caption": s["tiktok_caption"],
+                    "instagram_media_id": s["instagram_media_id"],
+                    "instagram_status": s["instagram_status"] or "pending",
+                    "instagram_url": s["instagram_url"],
+                    "instagram_error": s["instagram_error"],
+                    "instagram_caption": s["instagram_caption"],
+                    "facebook_video_id": s["facebook_video_id"],
+                    "facebook_status": s["facebook_status"] or "pending",
+                    "facebook_url": s["facebook_url"],
+                    "facebook_error": s["facebook_error"],
+                    "facebook_caption": s["facebook_caption"],
+                    "publish_jobs": jobs_by_plat,
                     "created_at": s["created_at"],
                     "candidates": cand_list,
                 }
@@ -245,12 +298,16 @@ def api_generate_slot(req: GenerateRequest) -> Dict[str, Any]:
     )
     winner = res.get("rendered_winner") or {}
     tt = res.get("tiktok_result") or {}
+    ig = res.get("instagram_result") or {}
+    fb = res.get("facebook_result") or {}
     return {
         "slot_id": res["tournament"]["slot_id"],
         "winner_title": winner.get("title"),
         "winner_video_url": _rel_media_url(winner.get("video_path")),
         "duration_sec": winner.get("duration_sec"),
         "tiktok": tt,
+        "instagram": ig,
+        "facebook": fb,
     }
 
 
@@ -352,6 +409,110 @@ def api_tiktok_test_webhook() -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+# =============================================================================
+# META (INSTAGRAM REELS + FACEBOOK PAGE REELS) & RETRY CONTROL GATES API
+# =============================================================================
+@app.get("/api/meta/status")
+def api_meta_status() -> Dict[str, Any]:
+    init_db()
+    return {
+        "status": META.status(),
+        "queue": PUBLISH_ENGINE.get_queue_snapshot(limit=25),
+    }
+
+
+@app.get("/api/meta/oauth/start")
+def api_meta_oauth_start():
+    try:
+        auth = META.build_oauth_authorize_url()
+        return RedirectResponse(url=auth["url"])
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/meta/oauth/callback")
+def api_meta_oauth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    error_description: Optional[str] = None,
+):
+    if error or not code or not state:
+        return RedirectResponse(url=f"/?meta_error={error_description or error or 'missing_code'}")
+    try:
+        META.exchange_oauth_code(code=code, state=state)
+        return RedirectResponse(url="/?meta=connected")
+    except BlockedMetaAccountError as exc:
+        html_msg = f"""<!DOCTYPE html><html><body style='background:#0b0d14;color:#f8fafc;font-family:Inter,sans-serif;padding:48px;max-width:680px;margin:auto'>
+        <h1 style='color:#fb7185'>🛑 Personal Meta Account Blocked</h1>
+        <p style='font-size:15px;line-height:1.6'>{str(exc)}</p>
+        <p style='color:#cbd5e1'>Please grant access to your dedicated <b>COUCH ROT Facebook Page</b> &amp; linked <b>Instagram Professional account</b>.</p>
+        <p style='margin-top:24px'><a href='/' style='background:#ffb020;color:#0b0d14;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:800'>← Back to COUCH ROT Studio</a></p>
+        </body></html>"""
+        return HTMLResponse(content=html_msg, status_code=403)
+    except Exception as exc:
+        return RedirectResponse(url=f"/?meta_error={str(exc)[:140]}")
+
+
+@app.post("/api/meta/connect-token")
+def api_meta_connect_token(req: MetaTokenConnectRequest) -> Dict[str, Any]:
+    try:
+        rec = META.connect_with_access_token(req.access_token)
+        return {"ok": True, "page_id": rec["page_id"], "page_name": rec["page_name"], "ig_username": rec["ig_username"], "status": META.status()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/meta/select-page")
+def api_meta_select_page(req: MetaPageSelectRequest) -> Dict[str, Any]:
+    try:
+        rec = META.select_page(req.page_id)
+        return {"ok": True, "page_id": rec["page_id"], "page_name": rec["page_name"], "ig_username": rec["ig_username"], "status": META.status()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/meta/disconnect")
+def api_meta_disconnect() -> Dict[str, Any]:
+    res = META.disconnect()
+    return {**res, "status": META.status()}
+
+
+@app.post("/api/meta/test-webhook/{platform}")
+def api_meta_test_webhook(platform: str) -> Dict[str, Any]:
+    if platform not in {"instagram", "facebook"}:
+        raise HTTPException(status_code=400, detail="Platform must be 'instagram' or 'facebook'")
+    try:
+        return META.test_webhook(platform)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/slots/{slot_id}/publish-instagram")
+def api_publish_slot_instagram(slot_id: int, force_retry: bool = False) -> Dict[str, Any]:
+    try:
+        return publish_slot_to_instagram(slot_id, force_retry=force_retry)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/slots/{slot_id}/publish-facebook")
+def api_publish_slot_facebook(slot_id: int, force_retry: bool = False) -> Dict[str, Any]:
+    try:
+        return publish_slot_to_facebook(slot_id, force_retry=force_retry)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/meta/retry-sweep")
+def api_meta_retry_sweep() -> Dict[str, Any]:
+    try:
+        processed = process_due_meta_retries(max_jobs=10)
+        return {"ok": True, "processed": processed, "queue": PUBLISH_ENGINE.get_queue_snapshot(limit=25)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/optimizer")
 def api_optimizer() -> Dict[str, Any]:
     return get_optimizer_snapshot()
@@ -387,6 +548,7 @@ def api_update_settings(upd: SettingsUpdate) -> Dict[str, Any]:
         "ok": True,
         "llm": ROUTER.probe_backends(),
         "tiktok": TIKTOK.status(),
+        "meta": META.status(),
         "publish_mode": get_runtime_setting("publish_mode", SETTINGS.publish_mode),
     }
 

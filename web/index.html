@@ -213,7 +213,7 @@
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('arena', this)">🎬 3-Candidate Comedy Arena & Videos</button>
       <button class="tab-btn" onclick="switchTab('brain', this)">🧬 Self-Improving Agent Brain & SEO DNA</button>
-      <button class="tab-btn" onclick="switchTab('settings', this)">⚙️ TikTok Hands-Free, LLM Budget & YouTube</button>
+      <button class="tab-btn" onclick="switchTab('settings', this)">⚙️ TikTok, Instagram & Facebook Auto-Posting</button>
     </div>
 
     <div id="tab-arena"></div>
@@ -228,6 +228,7 @@
     let SLOTS = [];
     let OPTIMIZER = null;
     let TIKTOK_INFO = null;
+    let META_INFO = null;
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -245,16 +246,18 @@
     }
 
     async function loadAll() {
-      const [ov, sl, op, tt] = await Promise.all([
+      const [ov, sl, op, tt, mt] = await Promise.all([
         fetch('/api/overview').then(r => r.json()),
         fetch('/api/slots').then(r => r.json()),
         fetch('/api/optimizer').then(r => r.json()),
         fetch('/api/tiktok/status').then(r => r.json()),
+        fetch('/api/meta/status').then(r => r.json()),
       ]);
       OVERVIEW = ov;
       SLOTS = sl;
       OPTIMIZER = op;
       TIKTOK_INFO = tt;
+      META_INFO = mt;
       renderHeaderAndKpis();
       renderArena();
       renderBrain();
@@ -307,6 +310,15 @@
           </div>
           <div class="sub">Channel: ${OVERVIEW.tiktok.oauth_connected ? ('@' + (OVERVIEW.tiktok.creator_username || OVERVIEW.tiktok.creator_nickname || 'connected')) : (OVERVIEW.tiktok.account_blocked ? '🛑 Personal Blocked' : 'Link New COUCH ROT Channel')} • Mode: ${OVERVIEW.tiktok.post_mode.toUpperCase()}</div>
         </div>
+        <div class="kpi">
+          <div class="label">Instagram & Facebook Reels</div>
+          <div class="val" style="font-size:16px;color:${(OVERVIEW.meta && (OVERVIEW.meta.instagram.ready_hands_free || OVERVIEW.meta.facebook.ready_hands_free)) ? 'var(--green)' : 'var(--jax)'}">
+            ${OVERVIEW.meta ? (OVERVIEW.meta.instagram.ready_hands_free && OVERVIEW.meta.facebook.ready_hands_free ? '🟢 IG + FB LIVE' : (OVERVIEW.meta.instagram.ready_hands_free ? '🟢 IG LIVE • 🟡 FB' : (OVERVIEW.meta.facebook.ready_hands_free ? '🟡 IG • 🟢 FB LIVE' : '🟡 AUTO ON (Connect Meta)'))) : '⚪ LOADING'}
+          </div>
+          <div class="sub">
+            IG: ${OVERVIEW.meta && OVERVIEW.meta.instagram.connected ? ('@' + OVERVIEW.meta.instagram.username) : 'Not linked'} • FB: ${OVERVIEW.meta && OVERVIEW.meta.facebook.connected ? OVERVIEW.meta.facebook.page_name : 'Not linked'} • Retries: ${(OVERVIEW.deploy_queue && ((OVERVIEW.deploy_queue.summary.instagram.retry_scheduled || 0) + (OVERVIEW.deploy_queue.summary.facebook.retry_scheduled || 0))) || 0} queued
+          </div>
+        </div>
       `;
 
       const gigSlots = OVERVIEW.channel.daily_band_gig_slots || {};
@@ -336,6 +348,15 @@
       el.innerHTML = SLOTS.map(slot => {
         const winner = slot.candidates.find(c => c.is_winner) || slot.candidates[0];
         const ttBadgeColor = ['published', 'inbox', 'webhook_sent'].includes(slot.tiktok_status) ? 'var(--green)' : (slot.tiktok_status === 'failed' ? 'var(--zoe)' : 'var(--muted)');
+        const statusColor = (st) => ['published', 'webhook_sent'].includes(st) ? 'var(--green)' : (['retry_scheduled', 'processing', 'uploading'].includes(st) ? 'var(--jax)' : (['dead_letter', 'failed_permanent', 'auth_required', 'failed'].includes(st) ? 'var(--zoe)' : 'var(--muted)'));
+        const igJob = (slot.publish_jobs && slot.publish_jobs.instagram) || null;
+        const fbJob = (slot.publish_jobs && slot.publish_jobs.facebook) || null;
+        const fmtMetaLine = (label, st, job, url) => {
+          const att = job ? ` (${job.attempt_count}/${job.max_attempts})` : '';
+          const nxt = (st === 'retry_scheduled' && job && job.next_retry_at) ? ` ⏱ ${job.next_retry_at.slice(11, 16)} UTC` : '';
+          const link = url ? ` <a href="${url}" target="_blank" style="color:var(--milo)">↗</a>` : '';
+          return `<div style="margin-top:4px;font-size:11px;color:${statusColor(st)}"><b>${label}:</b> ${(st || 'pending').toUpperCase()}${att}${nxt}${link}</div>`;
+        };
         const vq = winner && winner.voice_report;
         const vqHtml = vq
           ? `<div style="margin-top:8px;padding:7px 9px;border-radius:8px;font-size:11px;text-align:left;background:${vq.passed ? 'rgba(52,211,153,0.12)' : 'rgba(251,113,133,0.12)'};border:1px solid ${vq.passed ? 'rgba(52,211,153,0.4)' : 'rgba(251,113,133,0.4)'}">
@@ -352,9 +373,19 @@
              <div style="margin-top:6px;font-size:11px;color:${ttBadgeColor}">
                <b>TikTok:</b> ${(slot.tiktok_status || 'pending').toUpperCase()}${slot.tiktok_error ? ' — ' + slot.tiktok_error.slice(0, 60) : ''}
              </div>
+             ${fmtMetaLine('Instagram Reels', slot.instagram_status, igJob, slot.instagram_url)}
+             ${fmtMetaLine('Facebook Reels', slot.facebook_status, fbJob, slot.facebook_url)}
              <button class="btn" style="width:100%;margin-top:8px;padding:9px" onclick="publishTikTok(${slot.id})">
                🎵 ${['published', 'webhook_sent'].includes(slot.tiktok_status) ? 'Re-Post to TikTok' : 'Post Final Video to TikTok'}
              </button>
+             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+               <button class="btn btn-ghost" style="padding:8px;font-size:11.5px" onclick="publishInstagram(${slot.id}, ${['dead_letter','failed_permanent','auth_required','retry_scheduled'].includes(slot.instagram_status)})">
+                 📸 ${['dead_letter','failed_permanent','auth_required','retry_scheduled'].includes(slot.instagram_status) ? 'Retry IG Now' : 'Post IG Reel'}
+               </button>
+               <button class="btn btn-ghost" style="padding:8px;font-size:11.5px" onclick="publishFacebook(${slot.id}, ${['dead_letter','failed_permanent','auth_required','retry_scheduled'].includes(slot.facebook_status)})">
+                 📘 ${['dead_letter','failed_permanent','auth_required','retry_scheduled'].includes(slot.facebook_status) ? 'Retry FB Now' : 'Post FB Reel'}
+               </button>
+             </div>
              <button class="btn btn-ghost" style="width:100%;margin-top:6px;padding:9px" onclick="publishSlot(${slot.id})">
                🚀 ${OVERVIEW.youtube.ready_for_live_upload ? 'Upload to YouTube Now' : 'Check YouTube Staging Status'}
              </button>`
@@ -464,6 +495,8 @@
       const llm = OVERVIEW.llm;
       const yt = OVERVIEW.youtube;
       const tt = OVERVIEW.tiktok;
+      const mt = (META_INFO && META_INFO.status) || OVERVIEW.meta;
+      const dq = (META_INFO && META_INFO.queue) || OVERVIEW.deploy_queue || { policy: { max_attempts: 3, retry_delays_minutes: [15, 60] }, jobs: [], recent_attempts: [], circuit_breakers: {}, quotas: {} };
       const ttLogs = (TIKTOK_INFO && TIKTOK_INFO.recent_logs) || [];
 
       document.getElementById('tab-settings').innerHTML = `
@@ -536,6 +569,130 @@
               <div>Connected Channel: <b>${tt.oauth_connected ? ('🟢 @' + (tt.creator_username || 'active') + (tt.creator_nickname ? ' (' + tt.creator_nickname + ')' : '')) : '⚪ None (Personal account reform_boy_in_london is BLOCKED)'}</b></div>
             </div>
             ${ttLogs.length ? `<div style="margin-top:12px;font-size:11.5px;color:var(--muted)"><b>Recent TikTok Runs:</b>${ttLogs.slice(0, 5).map(l => `<div style="margin-top:4px">• Slot #${l.slot_id} [${l.mode}] → <b>${l.status.toUpperCase()}</b> ${l.detail ? '— ' + l.detail.slice(0, 80) : ''}</div>`).join('')}</div>` : ''}
+          </div>
+
+          <div class="slot-card">
+            <h2 style="margin-top:0">📸 Instagram & 📘 Facebook Reels Auto-Posting + 3x Retry Control Gates</h2>
+            <p style="color:var(--muted);font-size:12.5px;margin-top:-6px;line-height:1.5">
+              100% hands-free direct binary Reels upload to Meta Graph API (${mt.graph_version}, $0/mo, zero paid video storage) + 6 Pre-Flight Control Gates (MP4 codec/9:16 check, Voice QA gate, Personal Account block, Quota/Pacing, Circuit Breaker, Idempotency) + automatic staggered retries up to <b>${dq.policy.max_attempts}x</b> across different times (<b>Immediate → +${dq.policy.retry_delays_minutes[0] || 15}m → +${dq.policy.retry_delays_minutes[1] || 60}m → dead_letter</b>).
+            </p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="form-group">
+                <label>Instagram Reels Auto-Post</label>
+                <select id="set_ig_auto">
+                  <option value="true" ${mt.instagram.auto_post ? 'selected' : ''}>🟢 ENABLED (Every Run)</option>
+                  <option value="false" ${!mt.instagram.auto_post ? 'selected' : ''}>⚪ PAUSED</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Facebook Page Reels Auto-Post</label>
+                <select id="set_fb_auto">
+                  <option value="true" ${mt.facebook.auto_post ? 'selected' : ''}>🟢 ENABLED (Every Run)</option>
+                  <option value="false" ${!mt.facebook.auto_post ? 'selected' : ''}>⚪ PAUSED</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Instagram Mode</label>
+                <select id="set_ig_mode">
+                  <option value="official" ${mt.instagram.post_mode==='official'?'selected':''}>Official Meta Reels API ($0 Direct Upload)</option>
+                  <option value="webhook" ${mt.instagram.post_mode==='webhook'?'selected':''}>Webhook Bridge (Make / n8n / Zapier)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Facebook Mode</label>
+                <select id="set_fb_mode">
+                  <option value="official" ${mt.facebook.post_mode==='official'?'selected':''}>Official Meta Page Reels API ($0 Direct)</option>
+                  <option value="webhook" ${mt.facebook.post_mode==='webhook'?'selected':''}>Webhook Bridge (Make / n8n / Zapier)</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="form-group">
+                <label>Meta App ID (developers.facebook.com)</label>
+                <input id="set_meta_app_id" placeholder="${mt.app_configured ? '•••••••• (Configured)' : 'Paste Meta App ID...'}" />
+              </div>
+              <div class="form-group">
+                <label>Meta App Secret</label>
+                <input id="set_meta_app_secret" type="password" placeholder="${mt.app_configured ? '•••••••• (Configured)' : 'Paste Meta App Secret...'}" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Meta OAuth Redirect URI (add in Facebook Login → Valid OAuth Redirect URIs)</label>
+              <input id="set_meta_redir" value="${mt.redirect_uri}" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="form-group">
+                <label>🔒 Target Instagram @handle Lock (optional)</label>
+                <input id="set_ig_target" value="${mt.instagram.target_username || ''}" placeholder="e.g. couchrotcomedy" />
+              </div>
+              <div class="form-group">
+                <label>🔒 Target Facebook Page ID Lock (optional)</label>
+                <input id="set_fb_target" value="${mt.facebook.target_page_id || ''}" placeholder="Optional numeric Page ID" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>🛑 Blocked Personal Meta Accounts / Pages</label>
+              <input id="set_meta_blocked" value="${mt.blocked_accounts || 'reform_boy_in_london,valma2025'}" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="form-group">
+                <label>Max Retry Attempts (Control Gate Cap)</label>
+                <input id="set_deploy_max_att" value="${dq.policy.max_attempts}" />
+              </div>
+              <div class="form-group">
+                <label>Staggered Retry Delays in Minutes (comma-sep)</label>
+                <input id="set_deploy_delays" value="${(dq.policy.retry_delays_minutes || [15, 60]).join(',')}" />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+              <button class="btn" onclick="saveSettings()">💾 Save Meta Config</button>
+              <button class="btn btn-ghost" onclick="connectMetaOAuth()">🔐 Connect Meta (IG + FB OAuth)</button>
+              <button class="btn btn-ghost" onclick="runMetaRetrySweep()">🔁 Run Due Retry Sweep Now</button>
+              <button class="btn btn-ghost" style="border-color:var(--zoe);color:var(--zoe)" onclick="disconnectMeta()">🔌 Disconnect Meta</button>
+            </div>
+            <div class="form-group">
+              <label>⚡ Or Paste Meta Graph Explorer / Business System User Token (Auto-discovers Page + IG)</label>
+              <div style="display:flex;gap:8px">
+                <input id="set_meta_direct_tok" type="password" placeholder="EAAG... (auto-upgrades to Never-Expiring Page Token if App ID/Secret set)" />
+                <button class="btn btn-ghost" style="white-space:nowrap" onclick="connectMetaToken()">🔗 Link Token</button>
+              </div>
+            </div>
+            ${mt.discovered_pages && mt.discovered_pages.length > 1 ? `
+              <div class="form-group">
+                <label>Select Active COUCH ROT Facebook Page & Linked Instagram Account</label>
+                <div style="display:flex;gap:8px">
+                  <select id="set_meta_page_select">
+                    ${mt.discovered_pages.map(p => `<option value="${p.page_id}" ${p.page_id===mt.page_id?'selected':''}>${p.page_name} (${p.page_id}) ${p.ig_username ? '• IG @' + p.ig_username : '• No IG linked'}</option>`).join('')}
+                  </select>
+                  <button class="btn btn-ghost" onclick="selectMetaPage()">Switch Page</button>
+                </div>
+              </div>` : ''}
+            <hr style="border:none;border-top:1px solid var(--border);margin:12px 0" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="form-group">
+                <label>Optional IG Webhook URL</label>
+                <input id="set_ig_webhook" value="${mt.instagram.webhook_url || ''}" placeholder="https://hook.make.com/..." />
+              </div>
+              <div class="form-group">
+                <label>Optional FB Webhook URL</label>
+                <input id="set_fb_webhook" value="${mt.facebook.webhook_url || ''}" placeholder="https://hook.make.com/..." />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+              <button class="btn btn-ghost" onclick="testMetaWebhook('instagram')">🧪 Test IG Webhook</button>
+              <button class="btn btn-ghost" onclick="testMetaWebhook('facebook')">🧪 Test FB Webhook</button>
+            </div>
+            <div style="padding:10px;background:#0c0f18;border-radius:10px;font-size:12px;line-height:1.6">
+              <div>Facebook Page: <b>${mt.facebook.connected ? ('🟢 ' + mt.facebook.page_name + ' (' + mt.facebook.page_id + ')') : (mt.facebook.account_blocked ? '🛑 Blocked: ' + mt.facebook.block_reason : '⚪ Not Connected')}</b></div>
+              <div>Instagram Reels: <b>${mt.instagram.connected ? ('🟢 @' + mt.instagram.username + ' (' + mt.instagram.ig_user_id + ')') : (mt.instagram.account_blocked ? '🛑 Blocked: ' + mt.instagram.block_reason : '⚪ Not Linked')}</b></div>
+              <div>Token Persistence: <b>${mt.page_token_never_expires ? '🟢 Never-Expiring Page Access Token Active' : (mt.oauth_connected ? '🟡 Connected' : '⚪ Connect via OAuth or System Token')}</b></div>
+              <div>Control Gate Quotas (24h): <b>IG ${(dq.quotas.instagram && dq.quotas.instagram.published_24h) || 0}/${(dq.quotas.instagram && dq.quotas.instagram.cap_24h) || 45}</b> • <b>FB ${(dq.quotas.facebook && dq.quotas.facebook.published_24h) || 0}/${(dq.quotas.facebook && dq.quotas.facebook.cap_24h) || 28}</b> • Circuit Breakers: <b>IG ${dq.circuit_breakers.instagram && dq.circuit_breakers.instagram.open ? '🔴 OPEN' : '🟢 CLOSED'}</b> / <b>FB ${dq.circuit_breakers.facebook && dq.circuit_breakers.facebook.open ? '🔴 OPEN' : '🟢 CLOSED'}</b></div>
+            </div>
+            ${dq.jobs && dq.jobs.length ? `
+              <div style="margin-top:12px;font-size:11.5px;color:var(--muted)">
+                <b>Live Deployment & Staggered Retry Queue:</b>
+                ${dq.jobs.slice(0, 6).map(j => `<div style="margin-top:4px">• Slot #${j.slot_id} [${j.platform.toUpperCase()}] → <b>${j.status.toUpperCase()}</b> (${j.attempt_count}/${j.max_attempts})${j.next_retry_at ? ' ⏱ Next: ' + j.next_retry_at : ''}${j.last_error ? ' — ' + j.last_error.slice(0, 75) : ''}</div>`).join('')}
+              </div>` : ''}
           </div>
 
           <div class="slot-card">
@@ -626,6 +783,70 @@
       await loadAll();
     }
 
+    async function publishInstagram(slotId, forceRetry = false) {
+      showToast(forceRetry ? 'Resetting & retrying Instagram Reels deployment...' : 'Running 6 Control Gates & uploading to Instagram Reels...');
+      const res = await fetch(`/api/slots/${slotId}/publish-instagram?force_retry=${forceRetry ? 'true' : 'false'}`, { method: 'POST' }).then(r => r.json());
+      showToast(res.message || `Instagram status: ${res.status}`);
+      await loadAll();
+    }
+
+    async function publishFacebook(slotId, forceRetry = false) {
+      showToast(forceRetry ? 'Resetting & retrying Facebook Page Reels deployment...' : 'Running 6 Control Gates & uploading to Facebook Reels...');
+      const res = await fetch(`/api/slots/${slotId}/publish-facebook?force_retry=${forceRetry ? 'true' : 'false'}`, { method: 'POST' }).then(r => r.json());
+      showToast(res.message || `Facebook status: ${res.status}`);
+      await loadAll();
+    }
+
+    async function connectMetaOAuth() {
+      await saveSettings();
+      window.location.href = '/api/meta/oauth/start';
+    }
+
+    async function connectMetaToken() {
+      const tok = document.getElementById('set_meta_direct_tok').value.trim();
+      if (!tok) { showToast('Paste a Meta access token first.'); return; }
+      await saveSettings();
+      const resp = await fetch('/api/meta/connect-token', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ access_token: tok })
+      });
+      const data = await resp.json();
+      showToast(resp.ok ? `🟢 Connected FB Page '${data.page_name}' & IG @${data.ig_username || 'none'}!` : ('Error: ' + (data.detail || 'Failed')));
+      await loadAll();
+    }
+
+    async function selectMetaPage() {
+      const pid = document.getElementById('set_meta_page_select').value;
+      const resp = await fetch('/api/meta/select-page', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ page_id: pid })
+      });
+      const data = await resp.json();
+      showToast(resp.ok ? `Switched to '${data.page_name}' (IG @${data.ig_username || 'none'})` : ('Error: ' + (data.detail || 'Failed')));
+      await loadAll();
+    }
+
+    async function disconnectMeta() {
+      await fetch('/api/meta/disconnect', { method: 'POST' });
+      showToast('🔌 Disconnected Meta (Instagram & Facebook).');
+      await loadAll();
+    }
+
+    async function runMetaRetrySweep() {
+      showToast('Running Instagram & Facebook staggered retry + container reconciliation sweep...');
+      const data = await fetch('/api/meta/retry-sweep', { method: 'POST' }).then(r => r.json());
+      showToast(`Sweep complete: ${(data.processed || []).length} due deployment(s) processed.`);
+      await loadAll();
+    }
+
+    async function testMetaWebhook(platform) {
+      await saveSettings();
+      const res = await fetch(`/api/meta/test-webhook/${platform}`, { method: 'POST' }).then(r => r.json());
+      showToast(res.ok ? `${platform.toUpperCase()} webhook OK (HTTP ${res.status_code})!` : (res.message || `Webhook failed (HTTP ${res.status_code})`));
+    }
+
     async function connectTikTokOAuth() {
       await saveSettings();
       window.location.href = '/api/tiktok/oauth/start';
@@ -670,6 +891,18 @@
         tiktok_target_username: document.getElementById('set_tt_target').value.trim(),
         tiktok_blocked_accounts: document.getElementById('set_tt_blocked').value.trim(),
         tiktok_webhook_url: document.getElementById('set_tt_webhook').value.trim(),
+        instagram_auto_post: document.getElementById('set_ig_auto').value,
+        facebook_auto_post: document.getElementById('set_fb_auto').value,
+        instagram_post_mode: document.getElementById('set_ig_mode').value,
+        facebook_post_mode: document.getElementById('set_fb_mode').value,
+        meta_redirect_uri: document.getElementById('set_meta_redir').value.trim(),
+        instagram_target_username: document.getElementById('set_ig_target').value.trim(),
+        facebook_target_page_id: document.getElementById('set_fb_target').value.trim(),
+        meta_blocked_accounts: document.getElementById('set_meta_blocked').value.trim(),
+        deploy_max_attempts: document.getElementById('set_deploy_max_att').value.trim(),
+        deploy_retry_delays_minutes: document.getElementById('set_deploy_delays').value.trim(),
+        instagram_webhook_url: document.getElementById('set_ig_webhook').value.trim(),
+        facebook_webhook_url: document.getElementById('set_fb_webhook').value.trim(),
       };
       const gk = document.getElementById('set_gemini_key').value.trim();
       if (gk) body.gemini_api_key = gk;
@@ -679,6 +912,10 @@
       if (ts) body.tiktok_client_secret = ts;
       const tws = document.getElementById('set_tt_wh_secret').value.trim();
       if (tws) body.tiktok_webhook_secret = tws;
+      const maid = document.getElementById('set_meta_app_id').value.trim();
+      if (maid) body.meta_app_id = maid;
+      const masec = document.getElementById('set_meta_app_secret').value.trim();
+      if (masec) body.meta_app_secret = masec;
 
       await fetch('/api/settings', {
         method: 'POST',
@@ -692,6 +929,8 @@
     const qs = new URLSearchParams(window.location.search);
     if (qs.get('tiktok') === 'connected') showToast('🟢 TikTok connected! Hands-free auto-posting is ready.');
     if (qs.get('tiktok_error')) showToast('TikTok OAuth error: ' + qs.get('tiktok_error'));
+    if (qs.get('meta') === 'connected') showToast('🟢 Meta (Instagram Reels + Facebook Page Reels) connected with Never-Expiring Page Token!');
+    if (qs.get('meta_error')) showToast('Meta OAuth error: ' + qs.get('meta_error'));
     loadAll();
   </script>
 </body>

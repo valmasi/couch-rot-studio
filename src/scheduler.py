@@ -16,7 +16,12 @@ from apscheduler.triggers.cron import CronTrigger
 from .config import SETTINGS, resolve_slot_gig_style
 from .db import init_db
 from .optimizer_agent import run_evolution_cycle, sync_live_youtube_analytics
-from .pipeline import reconcile_processing_tiktok_posts, retry_failed_tiktok_posts, run_slot_pipeline
+from .pipeline import (
+    process_due_meta_retries,
+    reconcile_processing_tiktok_posts,
+    retry_failed_tiktok_posts,
+    run_slot_pipeline,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(message)s")
 log = logging.getLogger("couch_rot.scheduler")
@@ -49,14 +54,17 @@ def _job_run_slot(slot_label: str) -> None:
         )
         winner = res.get("rendered_winner") or {}
         tt = res.get("tiktok_result") or {}
+        ig = res.get("instagram_result") or {}
+        fb = res.get("facebook_result") or {}
         log.info(
-            "Slot %s COMPLETE! Winner: '%s' (score %.1f) -> %s | TikTok: %s (%s)",
+            "Slot %s COMPLETE! Winner: '%s' (score %.1f) -> %s | TikTok: %s | IG: %s | FB: %s",
             slot_key,
             winner.get("title"),
             winner.get("total_score", 0.0),
             winner.get("video_path"),
             tt.get("status", "skipped"),
-            tt.get("message", ""),
+            ig.get("status", "skipped"),
+            fb.get("status", "skipped"),
         )
     except Exception as exc:
         log.exception("Slot %s failed: %s", slot_key, exc)
@@ -72,6 +80,20 @@ def _job_retry_tiktok() -> None:
             log.info("TikTok auto-retry sweep processed %d slot(s).", len(retried))
     except Exception as exc:
         log.exception("TikTok retry sweep failed: %s", exc)
+
+
+def _job_retry_meta_deploys() -> None:
+    """5-minute deployment control sweep: reconciles processing IG/FB containers & runs due staggered retries (up to 3x)."""
+    try:
+        processed = process_due_meta_retries(max_jobs=6)
+        if processed:
+            log.info(
+                "Meta (IG/FB) control-gate retry sweep processed %d job(s): %s",
+                len(processed),
+                [(p["slot_id"], p["platform"], p["result"].get("status")) for p in processed],
+            )
+    except Exception as exc:
+        log.exception("Meta (IG/FB) retry sweep failed: %s", exc)
 
 
 def _job_optimize_channel() -> None:
@@ -120,6 +142,14 @@ def create_scheduler() -> BackgroundScheduler:
         _job_retry_tiktok,
         trigger=CronTrigger(minute="*/30"),
         id="tiktok_retry_sweep",
+        replace_existing=True,
+    )
+
+    # Hands-free Instagram + Facebook Reels staggered retry & container reconciliation sweep every 5 minutes
+    sched.add_job(
+        _job_retry_meta_deploys,
+        trigger=CronTrigger(minute="*/5"),
+        id="meta_deploy_retry_sweep",
         replace_existing=True,
     )
     return sched

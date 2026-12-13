@@ -11,7 +11,9 @@ from typing import Any, Dict, List, Optional
 from .comedy_engine import run_comedy_tournament
 from .config import OUTPUT_DIR, SETTINGS
 from .db import get_conn, get_runtime_setting, init_db, utc_now
+from .meta_client import META, format_facebook_caption, format_instagram_caption
 from .music_engine import build_band_gig_audio_track
+from .publish_gates import PUBLISH_ENGINE
 from .tiktok_client import TIKTOK, format_tiktok_caption
 from .tts_engine import build_audio_track
 from .video_renderer import render_short_video
@@ -380,6 +382,206 @@ def retry_failed_tiktok_posts(max_slots: int = 2, max_attempts_per_slot: int = 3
     return results
 
 
+def publish_slot_to_instagram(
+    slot_id: int,
+    force_retry: bool = False,
+    poll_interval_sec: float = 3.0,
+    now_dt: Optional[datetime] = None,
+    enforce_spacing: bool = True,
+    jitter_enabled: bool = True,
+) -> Dict[str, Any]:
+    """Hands-free Instagram Reels deployment protected by 6 Control Gates + 3-attempt staggered retries."""
+    init_db()
+    with get_conn() as conn:
+        slot = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
+        if not slot or not slot["winner_candidate_id"]:
+            raise ValueError(f"Slot {slot_id} has no winning candidate")
+
+    cand = _load_candidate(slot["winner_candidate_id"])
+    if not cand.get("video_path") or not Path(cand["video_path"]).exists():
+        cand = render_candidate_by_id(cand["id"])
+
+    caption = format_instagram_caption(cand["title"], cand["seo"])
+    cfg = META.get_config()
+    mode = cfg["instagram_post_mode"]
+    video_path = Path(cand["video_path"])
+
+    def _acct_check() -> None:
+        if mode == "webhook":
+            return
+        st = META.status()
+        if st["oauth_connected"]:
+            META.assert_account_allowed(
+                "instagram",
+                page_id=st["page_id"],
+                page_name=st["page_name"],
+                ig_user_id=st["ig_user_id"],
+                ig_username=st["ig_username"],
+            )
+
+    def _deploy(_attempt_num: int, _existing_cid: Optional[str]) -> Dict[str, Any]:
+        if mode == "webhook":
+            return META.post_webhook(
+                platform="instagram",
+                video_path=video_path,
+                caption=caption,
+                metadata={"title": cand["title"], "tags": cand["seo"].get("tags", []), "slot_id": slot_id, "candidate_id": cand["id"]},
+            )
+        st = META.status()
+        if not st["oauth_connected"]:
+            return {
+                "posted": False,
+                "status": "staged",
+                "message": "Instagram Reels staged locally — connect Meta (IG + FB) in Settings to activate hands-free auto-posting.",
+            }
+        return META.post_instagram_reel_official(
+            video_path=video_path,
+            caption=caption,
+            poll_interval_sec=poll_interval_sec,
+        )
+
+    def _reconcile(cid: str) -> Dict[str, Any]:
+        if mode == "webhook":
+            return {"status": "failed", "error": "Webhook mode has no container to reconcile"}
+        return META.reconcile_instagram_container(cid)
+
+    return PUBLISH_ENGINE.execute_deployment(
+        slot_id=slot_id,
+        candidate=cand,
+        platform="instagram",
+        mode=mode,
+        caption=caption,
+        account_check_fn=_acct_check,
+        deploy_fn=_deploy,
+        reconcile_fn=_reconcile,
+        force_retry=force_retry,
+        enforce_spacing=enforce_spacing,
+        now_dt=now_dt,
+        jitter_enabled=jitter_enabled,
+    )
+
+
+def publish_slot_to_facebook(
+    slot_id: int,
+    force_retry: bool = False,
+    now_dt: Optional[datetime] = None,
+    enforce_spacing: bool = True,
+    jitter_enabled: bool = True,
+) -> Dict[str, Any]:
+    """Hands-free Facebook Page Reels deployment protected by 6 Control Gates + 3-attempt staggered retries."""
+    init_db()
+    with get_conn() as conn:
+        slot = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
+        if not slot or not slot["winner_candidate_id"]:
+            raise ValueError(f"Slot {slot_id} has no winning candidate")
+
+    cand = _load_candidate(slot["winner_candidate_id"])
+    if not cand.get("video_path") or not Path(cand["video_path"]).exists():
+        cand = render_candidate_by_id(cand["id"])
+
+    caption = format_facebook_caption(cand["title"], cand["seo"])
+    cfg = META.get_config()
+    mode = cfg["facebook_post_mode"]
+    video_path = Path(cand["video_path"])
+
+    def _acct_check() -> None:
+        if mode == "webhook":
+            return
+        st = META.status()
+        if st["oauth_connected"]:
+            META.assert_account_allowed(
+                "facebook",
+                page_id=st["page_id"],
+                page_name=st["page_name"],
+                ig_user_id=st["ig_user_id"],
+                ig_username=st["ig_username"],
+            )
+
+    def _deploy(_attempt_num: int, _existing_cid: Optional[str]) -> Dict[str, Any]:
+        if mode == "webhook":
+            return META.post_webhook(
+                platform="facebook",
+                video_path=video_path,
+                caption=caption,
+                metadata={"title": cand["title"], "tags": cand["seo"].get("tags", []), "slot_id": slot_id, "candidate_id": cand["id"]},
+            )
+        st = META.status()
+        if not st["oauth_connected"]:
+            return {
+                "posted": False,
+                "status": "staged",
+                "message": "Facebook Page Reels staged locally — connect Meta (IG + FB) in Settings to activate hands-free auto-posting.",
+            }
+        return META.post_facebook_reel_official(
+            video_path=video_path,
+            caption=caption,
+            title=cand["title"],
+        )
+
+    def _reconcile(vid: str) -> Dict[str, Any]:
+        if mode == "webhook":
+            return {"status": "failed", "error": "Webhook mode has no container to reconcile"}
+        return META.reconcile_facebook_video(vid)
+
+    return PUBLISH_ENGINE.execute_deployment(
+        slot_id=slot_id,
+        candidate=cand,
+        platform="facebook",
+        mode=mode,
+        caption=caption,
+        account_check_fn=_acct_check,
+        deploy_fn=_deploy,
+        reconcile_fn=_reconcile,
+        force_retry=force_retry,
+        enforce_spacing=enforce_spacing,
+        now_dt=now_dt,
+        jitter_enabled=jitter_enabled,
+    )
+
+
+def process_due_meta_retries(
+    max_jobs: int = 6,
+    now_dt: Optional[datetime] = None,
+    poll_interval_sec: float = 3.0,
+    enforce_spacing: bool = True,
+    jitter_enabled: bool = True,
+) -> List[Dict[str, Any]]:
+    """
+    Scheduled 5-minute Deployment Control Sweep for Instagram & Facebook:
+      1) Reconciles any 'processing' Meta containers without re-uploading bytes
+      2) Executes staggered retries whose next_retry_at <= now (Attempt #2 at +15m, Attempt #3 at +60m -> dead_letter)
+    """
+    init_db()
+    meta_st = META.status()
+    due_jobs = PUBLISH_ENGINE.list_due_jobs(platforms=("instagram", "facebook"), max_jobs=max_jobs, now_dt=now_dt)
+    results: List[Dict[str, Any]] = []
+    for job in due_jobs:
+        plat = job["platform"]
+        slot_id = int(job["slot_id"])
+        plat_st = meta_st.get(plat) or {}
+        if not (plat_st.get("auto_post") and plat_st.get("ready_hands_free")):
+            continue
+        if plat == "instagram":
+            res = publish_slot_to_instagram(
+                slot_id,
+                force_retry=False,
+                poll_interval_sec=poll_interval_sec,
+                now_dt=now_dt,
+                enforce_spacing=enforce_spacing,
+                jitter_enabled=jitter_enabled,
+            )
+        else:
+            res = publish_slot_to_facebook(
+                slot_id,
+                force_retry=False,
+                now_dt=now_dt,
+                enforce_spacing=enforce_spacing,
+                jitter_enabled=jitter_enabled,
+            )
+        results.append({"slot_id": slot_id, "platform": plat, "result": res})
+    return results
+
+
 def run_slot_pipeline(
     slot_key: Optional[str] = None,
     scheduled_for: Optional[str] = None,
@@ -387,10 +589,12 @@ def run_slot_pipeline(
     render_winner: bool = True,
     auto_publish: Optional[bool] = None,
     auto_post_tiktok: Optional[bool] = None,
+    auto_post_instagram: Optional[bool] = None,
+    auto_post_facebook: Optional[bool] = None,
     episode_type: str = "couch",
     gig_style: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Full autonomous pipeline for one daily slot: 3 candidates -> Judge -> Render Final MP4 -> Auto-Post TikTok & YouTube."""
+    """Full autonomous pipeline for one daily slot: 3 candidates -> Judge -> Render Final MP4 -> Auto-Post TikTok, Instagram, Facebook & YouTube."""
     with PIPELINE_LOCK:
         init_db()
         if slot_key:
@@ -403,6 +607,8 @@ def run_slot_pipeline(
                     "rendered_winner": cand,
                     "publish_result": None,
                     "tiktok_result": {"status": "already_processed", "message": f"Slot {slot_key} already generated."},
+                    "instagram_result": {"status": "already_processed", "message": f"Slot {slot_key} already generated."},
+                    "facebook_result": {"status": "already_processed", "message": f"Slot {slot_key} already generated."},
                 }
 
         tournament = run_comedy_tournament(
@@ -421,17 +627,42 @@ def run_slot_pipeline(
         should_pub_yt = auto_publish if auto_publish is not None else (publish_mode == "live")
         pub_result = None
         if should_pub_yt and rendered:
-            pub_result = publish_slot_to_youtube(tournament["slot_id"], publish_at_iso=scheduled_for)
+            try:
+                pub_result = publish_slot_to_youtube(tournament["slot_id"], publish_at_iso=scheduled_for)
+            except Exception as exc:
+                pub_result = {"uploaded": False, "error": str(exc)}
 
         tt_cfg = TIKTOK.get_config()
         should_pub_tt = auto_post_tiktok if auto_post_tiktok is not None else tt_cfg["auto_post"]
         tiktok_result = None
         if should_pub_tt and rendered:
-            tiktok_result = publish_slot_to_tiktok(tournament["slot_id"])
+            try:
+                tiktok_result = publish_slot_to_tiktok(tournament["slot_id"])
+            except Exception as exc:
+                tiktok_result = {"posted": False, "status": "failed", "error": str(exc)}
+
+        meta_cfg = META.get_config()
+        should_pub_ig = auto_post_instagram if auto_post_instagram is not None else meta_cfg["instagram_auto_post"]
+        instagram_result = None
+        if should_pub_ig and rendered:
+            try:
+                instagram_result = publish_slot_to_instagram(tournament["slot_id"])
+            except Exception as exc:
+                instagram_result = {"posted": False, "status": "failed", "error": str(exc)}
+
+        should_pub_fb = auto_post_facebook if auto_post_facebook is not None else meta_cfg["facebook_auto_post"]
+        facebook_result = None
+        if should_pub_fb and rendered:
+            try:
+                facebook_result = publish_slot_to_facebook(tournament["slot_id"])
+            except Exception as exc:
+                facebook_result = {"posted": False, "status": "failed", "error": str(exc)}
 
         return {
             "tournament": tournament,
             "rendered_winner": rendered,
             "publish_result": pub_result,
             "tiktok_result": tiktok_result,
+            "instagram_result": instagram_result,
+            "facebook_result": facebook_result,
         }

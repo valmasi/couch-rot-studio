@@ -714,12 +714,13 @@ class TikTokClient:
             "privacy_level": cfg["privacy_level"],
         }
 
+        is_local = any(h in url.lower() for h in ("://127.0.0.1", "://localhost", "://[::1]"))
         last_exc: Optional[Exception] = None
         for attempt in range(3):
             try:
-                with video_path.open("rb") as fh:
+                with video_path.open("rb") as fh, httpx.Client(trust_env=not is_local, timeout=120.0) as client:
                     files = {"video": (video_path.name, fh, "video/mp4")}
-                    resp = httpx.post(url, headers=headers, data=form_data, files=files, timeout=120.0)
+                    resp = client.post(url, headers=headers, data=form_data, files=files)
                 if 200 <= resp.status_code < 300:
                     resp_json = {}
                     try:

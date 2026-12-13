@@ -262,9 +262,10 @@ def test_dashboard_and_scheduler() -> None:
     sched = create_scheduler()
     job_ids = {j.id for j in sched.get_jobs()}
     assert "tiktok_retry_sweep" in job_ids
+    assert "meta_deploy_retry_sweep" in job_ids
     assert "self_improving_optimizer" in job_ids
     assert SETTINGS.schedule_slots == ["10:00", "16:00", "22:00"]
-    assert len(job_ids) == 5  # 3 daily slots + optimizer + tiktok retry sweep
+    assert len(job_ids) == 6  # 3 daily slots + optimizer + tiktok retry sweep + meta IG/FB 5-min retry sweep
 
     # Verify 2 Couch + 1 Rotating Band Gig across 3 consecutive days covers all 3 unique stages!
     assert resolve_slot_gig_style("10:00", date(2026, 12, 9)) is None
