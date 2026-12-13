@@ -560,7 +560,7 @@ def build_band_gig_audio_track(
     mix_L = vox_L * 1.12 + carved_L + aud_L
     mix_R = vox_R * 1.12 + carved_R + aud_R
 
-    stereo = np.stack([mix_L, mix_R], axis=1)
+    stereo = np.nan_to_num(np.stack([mix_L, mix_R], axis=1), nan=0.0, posinf=0.92, neginf=-0.92)
     peak = float(np.max(np.abs(stereo))) + 1e-6
     if peak > 0.92:
         stereo = stereo * (0.92 / peak)

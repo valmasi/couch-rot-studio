@@ -76,7 +76,7 @@ def synth_sfx(name: str) -> np.ndarray:
         # Simple moving-average lowpass sweep
         kernel = np.ones(18, dtype=np.float32) / 18.0
         smooth = np.convolve(noise, kernel, mode="same")
-        bell = np.sin(np.pi * t / dur) ** 1.5
+        bell = np.maximum(0.0, np.sin(np.pi * t / dur)) ** 1.5
         return (smooth * bell * 0.45).astype(np.float32)
 
     if name == "rimshot":

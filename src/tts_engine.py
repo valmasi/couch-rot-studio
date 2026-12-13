@@ -466,7 +466,7 @@ def build_audio_track(
         + sfx_bed
         + aud_r
     )
-    stereo = np.stack([left, right], axis=1)
+    stereo = np.nan_to_num(np.stack([left, right], axis=1), nan=0.0, posinf=0.92, neginf=-0.92)
     s_peak = float(np.max(np.abs(stereo))) + 1e-6
     if s_peak > 0.92:
         stereo = stereo * (0.92 / s_peak)
