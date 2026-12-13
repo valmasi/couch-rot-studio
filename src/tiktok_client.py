@@ -33,6 +33,13 @@ DEFAULT_MULTI_CHUNK = 10_000_000    # 10 MB
 
 OAUTH_STATE_FILE = DATA_DIR / "tiktok_oauth_state.json"
 
+# Hard personal-account guardrail: NEVER allow COUCH ROT Studio to link or upload to the user's personal account!
+DEFAULT_BLOCKED_TIKTOK_ACCOUNTS = "reform_boy_in_london,reform boy in london,valma2025,-000ziBJMU2IjmeJEquFhBdyIFtwKMctla9L"
+
+
+class BlockedTikTokAccountError(PermissionError):
+    """Raised whenever TikTok OAuth or Upload targets a blocked personal account (e.g. reform_boy_in_london)."""
+
 
 def format_tiktok_caption(title: str, seo: Dict[str, Any]) -> str:
     """Convert Shorts SEO package into a viral TikTok-native caption + hashtags (<= 2200 chars)."""
@@ -98,8 +105,51 @@ class TikTokClient:
             or f"http://{SETTINGS.dashboard_host}:{SETTINGS.dashboard_port}/api/tiktok/oauth/callback",
             "webhook_url": get_runtime_setting("tiktok_webhook_url", SETTINGS.tiktok_webhook_url) or "",
             "webhook_secret": get_runtime_setting("tiktok_webhook_secret", SETTINGS.tiktok_webhook_secret) or "",
+            "blocked_accounts": get_runtime_setting("tiktok_blocked_accounts", DEFAULT_BLOCKED_TIKTOK_ACCOUNTS)
+            or DEFAULT_BLOCKED_TIKTOK_ACCOUNTS,
+            "target_username": (get_runtime_setting("tiktok_target_username", "") or "").strip().lstrip("@"),
             "token_path": SETTINGS.tiktok_token_path,
         }
+
+    def _norm_ident(self, s: Optional[str]) -> str:
+        return re.sub(r"[^a-z0-9_-]", "", (s or "").strip().lower().lstrip("@"))
+
+    def assert_account_allowed(
+        self,
+        open_id: str = "",
+        username: str = "",
+        nickname: str = "",
+    ) -> None:
+        """Unbreakable guardrail: block personal accounts (reform_boy_in_london / valma2025) & enforce optional target channel."""
+        cfg = self.get_config()
+        blocked_str = cfg.get("blocked_accounts") or DEFAULT_BLOCKED_TIKTOK_ACCOUNTS
+        blocked_raw = [x.strip() for x in blocked_str.split(",") if x.strip()]
+        blocked_norm = {self._norm_ident(x) for x in blocked_raw} | {x.strip().lower() for x in blocked_raw}
+
+        candidates_raw = [open_id or "", username or "", nickname or ""]
+        candidates_norm = {self._norm_ident(x) for x in candidates_raw if x} | {x.strip().lower() for x in candidates_raw if x}
+        if candidates_norm & blocked_norm:
+            acct_label = f"{nickname or username} (@{username})" if username else (nickname or open_id)
+            raise BlockedTikTokAccountError(
+                f"Blocked personal TikTok account '{acct_label}'. Log out of reform_boy_in_london in your browser, "
+                "sign into your NEW dedicated COUCH ROT TikTok channel, and reconnect OAuth!"
+            )
+
+        target_raw = cfg.get("target_username") or ""
+        target_u = self._norm_ident(target_raw)
+        if target_u and username and self._norm_ident(username) != target_u:
+            raise BlockedTikTokAccountError(
+                f"Connected TikTok account '@{username}' does not match locked Target Channel '@{target_raw}'. "
+                "Switch accounts in TikTok or update Target Channel in Settings."
+            )
+
+    def disconnect(self) -> Dict[str, Any]:
+        """Disconnect the currently authorized TikTok account & clear OAuth state cleanly."""
+        tp: Path = SETTINGS.tiktok_token_path
+        removed = tp.exists()
+        tp.unlink(missing_ok=True)
+        OAUTH_STATE_FILE.unlink(missing_ok=True)
+        return {"disconnected": True, "token_removed": removed}
 
     def _load_token(self) -> Optional[Dict[str, Any]]:
         tp: Path = SETTINGS.tiktok_token_path
@@ -110,16 +160,21 @@ class TikTokClient:
         except Exception:
             return None
 
-    def _save_token(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _save_token(self, data: Dict[str, Any], creator_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         tp: Path = SETTINGS.tiktok_token_path
         tp.parent.mkdir(parents=True, exist_ok=True)
+        prev = self._load_token() or {}
+        ci = creator_info or {}
         now = int(time.time())
         token_record = {
             "access_token": data["access_token"],
-            "refresh_token": data.get("refresh_token", ""),
-            "open_id": data.get("open_id", ""),
-            "scope": data.get("scope", ""),
+            "refresh_token": data.get("refresh_token", prev.get("refresh_token", "")),
+            "open_id": data.get("open_id", prev.get("open_id", "")),
+            "scope": data.get("scope", prev.get("scope", "")),
             "token_type": data.get("token_type", "Bearer"),
+            "creator_username": ci.get("creator_username", prev.get("creator_username", "")),
+            "creator_nickname": ci.get("creator_nickname", prev.get("creator_nickname", "")),
+            "creator_avatar_url": ci.get("creator_avatar_url", prev.get("creator_avatar_url", "")),
             "expires_at": now + int(data.get("expires_in", 86400)),
             "refresh_expires_at": now + int(data.get("refresh_expires_in", 31536000)),
             "updated_at": utc_now(),
@@ -138,9 +193,20 @@ class TikTokClient:
                 or (tok.get("refresh_token") and tok.get("refresh_expires_at", 0) > now + 60)
             )
         )
+        is_blocked = False
+        if tok:
+            try:
+                self.assert_account_allowed(
+                    open_id=tok.get("open_id", ""),
+                    username=tok.get("creator_username", ""),
+                    nickname=tok.get("creator_nickname", ""),
+                )
+            except BlockedTikTokAccountError:
+                is_blocked = True
+
         mode = cfg["post_mode"]
         webhook_ready = bool(cfg["webhook_url"])
-        official_ready = bool(cfg["client_key"] and cfg["client_secret"] and has_valid_or_refreshable)
+        official_ready = bool(cfg["client_key"] and cfg["client_secret"] and has_valid_or_refreshable and not is_blocked)
         ready = webhook_ready if mode == "webhook" else official_ready
 
         return {
@@ -148,8 +214,14 @@ class TikTokClient:
             "post_mode": mode,
             "privacy_level": cfg["privacy_level"],
             "client_configured": bool(cfg["client_key"] and cfg["client_secret"]),
-            "oauth_connected": has_valid_or_refreshable,
+            "oauth_connected": has_valid_or_refreshable and not is_blocked,
             "open_id": tok.get("open_id", "") if tok else "",
+            "creator_username": tok.get("creator_username", "") if tok else "",
+            "creator_nickname": tok.get("creator_nickname", "") if tok else "",
+            "creator_avatar_url": tok.get("creator_avatar_url", "") if tok else "",
+            "blocked_accounts": cfg.get("blocked_accounts") or DEFAULT_BLOCKED_TIKTOK_ACCOUNTS,
+            "target_username": cfg.get("target_username") or "",
+            "account_blocked": is_blocked,
             "scopes": tok.get("scope", "") if tok else "",
             "token_expires_at": tok.get("expires_at") if tok else None,
             "redirect_uri": cfg["redirect_uri"],
@@ -242,7 +314,24 @@ class TikTokClient:
         if "access_token" not in body:
             raise RuntimeError(f"TikTok token exchange failed: {body}")
 
-        saved_tok = self._save_token(body)
+        # Immediately verify creator identity & enforce personal-account blocklist BEFORE saving token!
+        creator_info: Dict[str, Any] = {}
+        try:
+            creator_info = self._query_creator_info(body["access_token"])
+        except Exception:
+            creator_info = {}
+
+        try:
+            self.assert_account_allowed(
+                open_id=body.get("open_id", ""),
+                username=creator_info.get("creator_username", ""),
+                nickname=creator_info.get("creator_nickname", ""),
+            )
+        except BlockedTikTokAccountError:
+            self.disconnect()
+            raise
+
+        saved_tok = self._save_token(body, creator_info=creator_info)
         try:
             if isinstance(saved_raw, dict) and "states" in saved_raw:
                 saved_raw["states"].pop(state, None)
@@ -254,6 +343,8 @@ class TikTokClient:
         return {
             "authenticated": True,
             "open_id": saved_tok["open_id"],
+            "creator_username": saved_tok.get("creator_username", ""),
+            "creator_nickname": saved_tok.get("creator_nickname", ""),
             "scope": saved_tok["scope"],
             "token_path": str(SETTINGS.tiktok_token_path),
         }
@@ -442,19 +533,33 @@ class TikTokClient:
             "Content-Type": "application/json; charset=UTF-8",
         }
 
+        # Hard Pre-Upload Account Guardrail: verify stored token AND live creator_info before touching TikTok upload API!
+        tok = self._load_token() or {}
+        self.assert_account_allowed(
+            open_id=tok.get("open_id", ""),
+            username=tok.get("creator_username", ""),
+            nickname=tok.get("creator_nickname", ""),
+        )
+
         effective_privacy = privacy_level
-        if mode == "direct":
-            # Query creator info to respect allowed privacy levels (e.g. sandbox forces SELF_ONLY)
-            try:
-                creator = self._query_creator_info(access_token)
+        try:
+            creator = self._query_creator_info(access_token)
+            self.assert_account_allowed(
+                open_id=tok.get("open_id", ""),
+                username=creator.get("creator_username", ""),
+                nickname=creator.get("creator_nickname", ""),
+            )
+            if mode == "direct":
                 allowed = creator.get("privacy_level_options") or []
                 if allowed and effective_privacy not in allowed:
                     for pref in ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"]:
                         if pref in allowed:
                             effective_privacy = pref
                             break
-            except Exception:
-                pass
+        except BlockedTikTokAccountError:
+            raise
+        except Exception:
+            pass
 
         def _do_init(target_mode: str, target_privacy: str) -> Tuple[httpx.Response, Dict[str, Any]]:
             if target_mode == "direct":

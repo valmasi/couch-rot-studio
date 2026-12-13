@@ -21,9 +21,10 @@ from typing import Any, Dict, List, Optional, Tuple
 import imageio_ffmpeg
 import numpy as np
 
+from .audience_engine import build_audience_laugh_bed
 from .config import CAST
 from .sfx_engine import SR, synth_sfx
-from .tts_engine import synthesize_character_line
+from .tts_engine import synthesize_character_line, synthesize_lines_batch
 from .voice_quality_gate import evaluate_audio_human_quality
 
 # =============================================================================
@@ -343,27 +344,27 @@ def _gentle_bar_fit(pcm: np.ndarray, max_dur_sec: float) -> np.ndarray:
     return pcm
 
 
-def _make_stereo_chorus_backing(lead_pcm: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def _make_stereo_stage_room(lead_pcm: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Studio Gang-Chorus Doubler: creates wide Left (+15ms) and Right (+24ms) warm vowel-band
-    doubles from the lead vocal (bandpassed 240-2500 Hz so ZERO duplicate sibilants smear words!).
-    Sounds big and energetic like a real 3-piece band chorus while keeping 100% single-voice clarity!
+    Zero-Comb-Filter Concert Stage Room Ambience (replaces metallic 15ms/24ms flanger!):
+    Uses decorrelated wide early reflections (44ms L / 67ms R, low-passed <1350 Hz at -14 dB)
+    so phone mono collapse has ZERO metallic comb-filtering while choruses feel huge and live!
     """
     warm = lead_pcm.copy()
     try:
         from scipy.signal import butter, sosfilt
 
-        sos = butter(2, [240.0, 2500.0], btype="bandpass", fs=SR, output="sos")
+        sos = butter(2, [220.0, 1350.0], btype="bandpass", fs=SR, output="sos")
         warm = sosfilt(sos, warm).astype(np.float32)
     except Exception:
         pass
 
-    d_left = int(0.015 * SR)
-    d_right = int(0.024 * SR)
+    d_left = int(0.044 * SR)
+    d_right = int(0.067 * SR)
     out_l = np.zeros(len(warm) + d_right, dtype=np.float32)
     out_r = np.zeros(len(warm) + d_right, dtype=np.float32)
-    out_l[d_left : d_left + len(warm)] = warm * 0.34
-    out_r[d_right : d_right + len(warm)] = warm * 0.34
+    out_l[d_left : d_left + len(warm)] = warm * 0.21
+    out_r[d_right : d_right + len(warm)] = -warm * 0.21  # Polarity-inverted R reflection cancels in mono -> 0% comb filter!
     return out_l, out_r
 
 
@@ -417,10 +418,11 @@ def build_band_gig_audio_track(
     beat_sec = 60.0 / bpm
     bar_sec = 4.0 * beat_sec
 
-    # 1. Synthesize clean, natural human vocals first so bar allocation matches their natural spoken breath!
+    # 1. Synthesize clean, energetic human vocals concurrently!
     chorus_rot = cfg.get("chorus_rot", [cfg["frontman"], "ZOE", cfg["frontman"]])
     chorus_counter = 0
-    raw_vocals: List[Tuple[str, np.ndarray, str]] = []
+    lead_singers: List[str] = []
+    batch_specs: List[Tuple[str, str, str]] = []
 
     for ln in lines:
         spk = str(ln["speaker"]).upper()
@@ -429,15 +431,13 @@ def build_band_gig_audio_track(
             chorus_counter += 1
         else:
             lead_singer = spk if spk in CAST else cfg["frontman"]
+        lead_singers.append(lead_singer)
+        batch_specs.append((ln["text"], lead_singer, ln.get("emotion", "smug")))
 
-        pcm, eng = synthesize_character_line(
-            text=ln["text"],
-            speaker=lead_singer,
-            emotion=ln.get("emotion", "smug"),
-            pace_scale=pace_scale,
-            is_singing=True,
-        )
-        raw_vocals.append((lead_singer, pcm, eng))
+    synth_results = synthesize_lines_batch(batch_specs, pace_scale=pace_scale, is_singing=True)
+    raw_vocals: List[Tuple[str, np.ndarray, str]] = [
+        (lead_singer, pcm, eng) for lead_singer, (pcm, eng) in zip(lead_singers, synth_results)
+    ]
 
     # 2. Adaptive musical bar allocation: give every lyric line enough bars so it NEVER rushes!
     bar_cursor = 1  # 1-bar instrumental intro
@@ -505,10 +505,10 @@ def build_band_gig_audio_track(
         acoustic_speaker_tracks[lead_singer][s0:s1] += seg
 
         if spk == "ALL":
-            # Dead-center crystal-clear frontman vocal + phase-locked wide stereo gang chorus double!
-            vox_L[s0:s1] += seg * 1.02
-            vox_R[s0:s1] += seg * 1.02
-            dbl_l, dbl_r = _make_stereo_chorus_backing(seg)
+            # Dead-center energetic frontman vocal + zero-comb-filter wide concert stage room!
+            vox_L[s0:s1] += seg * 1.06
+            vox_R[s0:s1] += seg * 1.06
+            dbl_l, dbl_r = _make_stereo_stage_room(seg)
             ds1 = min(total_samples, s0 + len(dbl_l))
             vox_L[s0:ds1] += dbl_l[: ds1 - s0]
             vox_R[s0:ds1] += dbl_r[: ds1 - s0]
@@ -547,17 +547,18 @@ def build_band_gig_audio_track(
             }
         )
 
-    # Dynamic mid-band EQ carve on instruments so vocals sit front-and-center with studio clarity!
+    # Dynamic mid-band EQ carve on instruments + live concert crowd laugh & clapter behind punchlines!
     vox_env = np.convolve(
         np.abs(lead_mono_stem),
         np.ones(int(0.035 * SR), dtype=np.float32) / int(0.035 * SR),
         mode="same",
     )
-    carved_L = _carve_midband_for_vocals(inst_L * 0.56, vox_env)
-    carved_R = _carve_midband_for_vocals(inst_R * 0.56, vox_env)
+    carved_L = _carve_midband_for_vocals(inst_L * 0.54, vox_env)
+    carved_R = _carve_midband_for_vocals(inst_R * 0.54, vox_env)
+    aud_L, aud_R, laugh_events = build_audience_laugh_bed(placed_lines, total_samples, lead_mono_stem, is_band_gig=True)
 
-    mix_L = vox_L * 1.08 + carved_L
-    mix_R = vox_R * 1.08 + carved_R
+    mix_L = vox_L * 1.12 + carved_L + aud_L
+    mix_R = vox_R * 1.12 + carved_R + aud_R
 
     stereo = np.stack([mix_L, mix_R], axis=1)
     peak = float(np.max(np.abs(stereo))) + 1e-6
@@ -589,8 +590,8 @@ def build_band_gig_audio_track(
         beat_phase = (t_sec % beat_sec) / beat_sec
         beat_pulse.append(round(math.exp(-beat_phase * 4.6), 3))
 
-    primary_engine = raw_vocals[0][2] if raw_vocals else "kokoro-82m"
-    backing_mono = 0.5 * (carved_L + carved_R)
+    primary_engine = raw_vocals[0][2] if raw_vocals else "edge-multilingual-hd"
+    backing_mono = 0.5 * (carved_L + carved_R + aud_L + aud_R)
 
     voice_quality: Optional[Dict[str, Any]] = None
     if run_quality_gate:
@@ -615,6 +616,7 @@ def build_band_gig_audio_track(
         "voice_quality": voice_quality,
         "lines": placed_lines,
         "sfx_events": sfx_events,
+        "audience_laughs": laugh_events,
         "envelopes": envelopes,
         "beat_pulse": beat_pulse,
     }

@@ -21,6 +21,7 @@ from src.music_engine import build_band_gig_audio_track
 from src.pipeline import gate_and_render_slot_winner
 from src.sfx_engine import SR
 from src.speech_humanizer import humanize_spoken_text
+from src.tiktok_client import BlockedTikTokAccountError, TIKTOK
 from src.tts_engine import build_audio_track
 from src.voice_quality_gate import evaluate_audio_human_quality
 
@@ -67,15 +68,16 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
             vq = tl["voice_quality"]
             print("\n[COUCH GATE REPORT]", json.dumps(vq, indent=2))
 
-            self.assertEqual(tl["voice_engine"], "kokoro-82m")
+            self.assertIn(tl["voice_engine"], {"edge-multilingual-hd", "kokoro-82m"})
             self.assertIsNotNone(vq)
             self.assertTrue(vq["passed"], f"Couch banter should pass gate, got failures: {vq['failures']}")
             self.assertGreaterEqual(vq["human_voice_score"], 80.0)
             self.assertEqual(vq["metrics"]["collision_pct"], 0.0)
-            self.assertGreaterEqual(vq["metrics"]["words_per_second"], 1.75)
-            self.assertLessEqual(vq["metrics"]["words_per_second"], 3.30)
+            self.assertGreaterEqual(vq["metrics"]["words_per_second"], 1.80)
+            self.assertLessEqual(vq["metrics"]["words_per_second"], 3.95)
             self.assertTrue(vq["metrics"]["asr_verified"])
             self.assertGreaterEqual(vq["metrics"]["intelligibility_score"], 80.0)
+            self.assertGreaterEqual(len(tl.get("audience_laughs", [])), 1, "Subtle background audience laughs should trigger on punchlines")
 
     def test_03_kokoro_band_gig_chorus_clarity_and_visual_unison(self) -> None:
         lines = [
@@ -107,11 +109,12 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
             vq = tl["voice_quality"]
             print("\n[BAND GIG GATE REPORT]", json.dumps(vq, indent=2))
 
-            self.assertEqual(tl["voice_engine"], "kokoro-82m")
+            self.assertIn(tl["voice_engine"], {"edge-multilingual-hd", "kokoro-82m"})
             self.assertTrue(vq["passed"], f"Band gig should pass gate, got failures: {vq['failures']}")
             self.assertEqual(vq["metrics"]["collision_pct"], 0.0)
             self.assertGreaterEqual(vq["metrics"]["vocal_snr_db"], 5.5)
             self.assertGreaterEqual(vq["metrics"]["intelligibility_score"], 72.0)
+            self.assertGreaterEqual(len(tl.get("audience_laughs", [])), 1, "Band gig should include live club audience laugh/cheer")
 
             # Verify all 3 characters visually rock/sing together during the "ALL" chorus!
             chorus_line = tl["lines"][2]
@@ -241,6 +244,16 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
             with get_conn() as conn:
                 conn.execute("DELETE FROM candidates WHERE slot_id = ?", (slot_id,))
                 conn.execute("DELETE FROM slots WHERE id = ?", (slot_id,))
+
+    def test_06_tiktok_account_guardrail_blocks_reform_boy_in_london(self) -> None:
+        with self.assertRaises(BlockedTikTokAccountError):
+            TIKTOK.assert_account_allowed(username="valma2025", nickname="Reform boy in London")
+        with self.assertRaises(BlockedTikTokAccountError):
+            TIKTOK.assert_account_allowed(username="reform_boy_in_london", nickname="Reform")
+        with self.assertRaises(BlockedTikTokAccountError):
+            TIKTOK.assert_account_allowed(open_id="-000ziBJMU2IjmeJEquFhBdyIFtwKMctla9L")
+        # Brand-new dedicated COUCH ROT channel passes cleanly!
+        TIKTOK.assert_account_allowed(open_id="new_couch_rot_open_id", username="couchrotcomedy", nickname="COUCH ROT")
 
 
 if __name__ == "__main__":

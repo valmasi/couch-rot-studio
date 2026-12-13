@@ -305,7 +305,7 @@
           <div class="val" style="font-size:17px;color:${OVERVIEW.tiktok.ready_hands_free && OVERVIEW.tiktok.auto_post ? 'var(--green)' : 'var(--jax)'}">
             ${OVERVIEW.tiktok.auto_post ? (OVERVIEW.tiktok.ready_hands_free ? '🟢 HANDS-FREE LIVE' : '🟡 AUTO ON (Connect)') : '⚪ PAUSED'}
           </div>
-          <div class="sub">Mode: ${OVERVIEW.tiktok.post_mode.toUpperCase()} • ${OVERVIEW.tiktok.post_mode === 'webhook' ? (OVERVIEW.tiktok.webhook_configured ? 'Webhook Ready' : 'Set Webhook') : (OVERVIEW.tiktok.oauth_connected ? 'OAuth Connected' : 'Connect OAuth')}</div>
+          <div class="sub">Channel: ${OVERVIEW.tiktok.oauth_connected ? ('@' + (OVERVIEW.tiktok.creator_username || OVERVIEW.tiktok.creator_nickname || 'connected')) : (OVERVIEW.tiktok.account_blocked ? '🛑 Personal Blocked' : 'Link New COUCH ROT Channel')} • Mode: ${OVERVIEW.tiktok.post_mode.toUpperCase()}</div>
         </div>
       `;
 
@@ -508,9 +508,18 @@
               <label>OAuth Redirect URI (add this exact URL in TikTok Developer Portal)</label>
               <input id="set_tt_redir" value="${tt.redirect_uri}" />
             </div>
+            <div class="form-group">
+              <label>🔒 Target COUCH ROT TikTok Channel @handle (optional strict allowlist, e.g. couchrotcomedy)</label>
+              <input id="set_tt_target" value="${tt.target_username || ''}" placeholder="Leave blank for any non-blocked channel, or lock to your new @handle..." />
+            </div>
+            <div class="form-group">
+              <label>🛑 Blocked Personal Accounts (Studio REFUSES to link or upload to these!)</label>
+              <input id="set_tt_blocked" value="${tt.blocked_accounts || 'reform_boy_in_london,valma2025'}" />
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
               <button class="btn" onclick="saveSettings()">💾 Save TikTok Config</button>
-              <button class="btn btn-ghost" onclick="connectTikTokOAuth()">🔐 Connect TikTok Account (OAuth)</button>
+              <button class="btn btn-ghost" onclick="connectTikTokOAuth()">🔐 Connect NEW TikTok Channel (OAuth)</button>
+              <button class="btn btn-ghost" style="border-color:var(--zoe);color:var(--zoe)" onclick="disconnectTikTok()">🔌 Disconnect Current Account</button>
             </div>
             <hr style="border:none;border-top:1px solid var(--border);margin:14px 0" />
             <div class="form-group">
@@ -523,8 +532,8 @@
             </div>
             <button class="btn btn-ghost" onclick="testTikTokWebhook()">🧪 Save & Test Webhook</button>
             <div style="margin-top:14px;padding:10px;background:#0c0f18;border-radius:10px;font-size:12px">
-              <div>Status: <b>${tt.ready_hands_free ? '🟢 READY FOR HANDS-FREE POSTING' : '🟡 Needs TikTok OAuth or Webhook URL'}</b></div>
-              <div>OAuth Token: <b>${tt.oauth_connected ? '🟢 Connected (' + (tt.open_id || 'active') + ')' : '⚪ Not Connected'}</b></div>
+              <div>Status: <b>${tt.ready_hands_free ? '🟢 READY FOR HANDS-FREE POSTING' : '🟡 Disconnected — Ready to Connect Your New COUCH ROT TikTok Channel'}</b></div>
+              <div>Connected Channel: <b>${tt.oauth_connected ? ('🟢 @' + (tt.creator_username || 'active') + (tt.creator_nickname ? ' (' + tt.creator_nickname + ')' : '')) : '⚪ None (Personal account reform_boy_in_london is BLOCKED)'}</b></div>
             </div>
             ${ttLogs.length ? `<div style="margin-top:12px;font-size:11.5px;color:var(--muted)"><b>Recent TikTok Runs:</b>${ttLogs.slice(0, 5).map(l => `<div style="margin-top:4px">• Slot #${l.slot_id} [${l.mode}] → <b>${l.status.toUpperCase()}</b> ${l.detail ? '— ' + l.detail.slice(0, 80) : ''}</div>`).join('')}</div>` : ''}
           </div>
@@ -622,6 +631,12 @@
       window.location.href = '/api/tiktok/oauth/start';
     }
 
+    async function disconnectTikTok() {
+      await fetch('/api/tiktok/disconnect', { method: 'POST' });
+      showToast('🔌 Disconnected TikTok account. Sign into your NEW COUCH ROT channel in TikTok, then click Connect.');
+      await loadAll();
+    }
+
     async function testTikTokWebhook() {
       await saveSettings();
       const res = await fetch('/api/tiktok/test-webhook', { method: 'POST' }).then(r => r.json());
@@ -652,6 +667,8 @@
         tiktok_post_mode: document.getElementById('set_tt_mode').value,
         tiktok_privacy_level: document.getElementById('set_tt_privacy').value,
         tiktok_redirect_uri: document.getElementById('set_tt_redir').value.trim(),
+        tiktok_target_username: document.getElementById('set_tt_target').value.trim(),
+        tiktok_blocked_accounts: document.getElementById('set_tt_blocked').value.trim(),
         tiktok_webhook_url: document.getElementById('set_tt_webhook').value.trim(),
       };
       const gk = document.getElementById('set_gemini_key').value.trim();

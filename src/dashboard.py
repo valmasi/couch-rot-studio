@@ -42,7 +42,7 @@ from .pipeline import (
 )
 from .scheduler import create_scheduler
 from .sprite_prep import prepare_all_sprites
-from .tiktok_client import TIKTOK
+from .tiktok_client import BlockedTikTokAccountError, TIKTOK
 from .tts_engine import KOKORO_MODEL_PATH
 from .youtube_client import YOUTUBE
 
@@ -78,6 +78,8 @@ class SettingsUpdate(BaseModel):
     tiktok_redirect_uri: Optional[str] = None
     tiktok_webhook_url: Optional[str] = None
     tiktok_webhook_secret: Optional[str] = None
+    tiktok_target_username: Optional[str] = None
+    tiktok_blocked_accounts: Optional[str] = None
 
 
 def _rel_media_url(path_str: Optional[str]) -> Optional[str]:
@@ -149,7 +151,7 @@ def api_overview() -> Dict[str, Any]:
             "rendered_videos": rendered_count,
         },
         "llm": ROUTER.probe_backends(),
-        "voice_engine": "Kokoro-82M Human ONNX (Local $0)" if KOKORO_MODEL_PATH.exists() else "Edge Multilingual HD",
+        "voice_engine": "Multilingual v2 HD Actors ($0) + Comedy Laughs",
         "youtube": YOUTUBE.status(),
         "tiktok": TIKTOK.status(),
         "costs": get_cost_summary(),
@@ -320,8 +322,26 @@ def api_tiktok_oauth_callback(code: Optional[str] = None, state: Optional[str] =
     try:
         TIKTOK.exchange_oauth_code(code=code, state=state)
         return RedirectResponse(url="/?tiktok=connected")
+    except BlockedTikTokAccountError as exc:
+        html_msg = f"""<!DOCTYPE html><html><body style='background:#0b0d14;color:#f8fafc;font-family:Inter,sans-serif;padding:48px;max-width:680px;margin:auto'>
+        <h1 style='color:#fb7185'>🛑 Personal TikTok Account Blocked</h1>
+        <p style='font-size:15px;line-height:1.6'>{str(exc)}</p>
+        <ol style='color:#cbd5e1;line-height:1.8'>
+          <li>Open <a href='https://www.tiktok.com/logout' target='_blank' style='color:#38bdf8'>tiktok.com/logout</a> to sign out of <b>reform_boy_in_london</b>.</li>
+          <li>Sign into your <b>NEW dedicated COUCH ROT TikTok channel</b>.</li>
+          <li>Return to the Dashboard and click <b>Connect NEW TikTok Channel (OAuth)</b>.</li>
+        </ol>
+        <p style='margin-top:24px'><a href='/' style='background:#ffb020;color:#0b0d14;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:800'>← Back to COUCH ROT Studio</a></p>
+        </body></html>"""
+        return HTMLResponse(content=html_msg, status_code=403)
     except Exception as exc:
         return RedirectResponse(url=f"/?tiktok_error={str(exc)[:120]}")
+
+
+@app.post("/api/tiktok/disconnect")
+def api_tiktok_disconnect() -> Dict[str, Any]:
+    res = TIKTOK.disconnect()
+    return {**res, "status": TIKTOK.status()}
 
 
 @app.post("/api/tiktok/test-webhook")

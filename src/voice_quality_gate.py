@@ -240,20 +240,20 @@ def evaluate_audio_human_quality(
     active_wps = round(total_words / max(0.5, total_spoken_dur), 2)
     max_line_wps = round(max_line_wps, 2)
 
-    # Ideal cool human pace: 1.9 - 3.05 WPS (114 - 183 WPM)
-    if 1.85 <= active_wps <= 3.05:
-        pacing_score = 96.0 - abs(active_wps - 2.45) * 10.0
-    elif 1.55 <= active_wps <= 3.40:
-        pacing_score = 81.0 - max(0.0, active_wps - 3.05) * 32.0
+    # Ideal energetic, natural human pace: 2.0 - 3.60 WPS (120 - 216 WPM) — lively & expressive, never sluggish!
+    if 1.95 <= active_wps <= 3.60:
+        pacing_score = 96.5 - abs(active_wps - 2.85) * 9.0
+    elif 1.60 <= active_wps <= 4.05:
+        pacing_score = 83.0 - max(0.0, active_wps - 3.60) * 28.0
     else:
-        pacing_score = max(35.0, 62.0 - abs(active_wps - 2.5) * 22.0)
+        pacing_score = max(35.0, 62.0 - abs(active_wps - 2.85) * 20.0)
 
-    if max_line_wps > 3.95:
-        pacing_score -= min(25.0, (max_line_wps - 3.95) * 25.0)
+    if max_line_wps > 4.55:
+        pacing_score -= min(24.0, (max_line_wps - 4.55) * 22.0)
 
-    if active_wps > 3.45 or max_line_wps > 4.15:
+    if active_wps > 4.10 or max_line_wps > 4.85:
         failures.append(f"PACE_TOO_FAST (avg {active_wps} WPS, peak {max_line_wps} WPS)")
-    elif active_wps < 1.30:
+    elif active_wps < 1.35:
         failures.append(f"PACE_TOO_SLOW ({active_wps} WPS)")
     pacing_score = round(max(0.0, min(100.0, pacing_score)), 1)
 

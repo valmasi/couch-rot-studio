@@ -53,7 +53,7 @@ class Settings:
     openai_compat_api_key: str = os.getenv("OPENAI_COMPAT_API_KEY", "")
     openai_compat_model: str = os.getenv("OPENAI_COMPAT_MODEL", "")
 
-    tts_engine: str = os.getenv("TTS_ENGINE", "kokoro")
+    tts_engine: str = os.getenv("TTS_ENGINE", "edge_hd")
     publish_mode: str = os.getenv("PUBLISH_MODE", "staging")
     schedule_slots: List[str] = None  # type: ignore[assignment]
     timezone: str = os.getenv("TIMEZONE", "local")
@@ -116,11 +116,11 @@ CAST: Dict[str, Dict] = {
         "name": "Jax",
         "archetype": "The Confident Sociopath / Chaos Instigator",
         "age": 22,
-        "voice_kokoro": "am_michael",
+        "voice_kokoro": "am_puck",
         "kokoro_lang": "en-us",
-        "kokoro_speed": 1.00,
+        "kokoro_speed": 1.10,
         "voice_edge": "en-US-AndrewMultilingualNeural",
-        "voice_rate": "+0%",
+        "voice_rate": "+8%",
         "voice_pitch": "+0Hz",
         "color_hex": "#FFB020",
         "color_rgb": (255, 176, 32),
@@ -140,11 +140,11 @@ CAST: Dict[str, Dict] = {
         "name": "Milo",
         "archetype": "The Overeducated Nihilist / Deadpan Brain",
         "age": 23,
-        "voice_kokoro": "bm_george",
+        "voice_kokoro": "bm_fable",
         "kokoro_lang": "en-gb",
-        "kokoro_speed": 0.97,
-        "voice_edge": "en-GB-RyanNeural",
-        "voice_rate": "-2%",
+        "kokoro_speed": 1.06,
+        "voice_edge": "en-AU-WilliamMultilingualNeural",
+        "voice_rate": "+5%",
         "voice_pitch": "+0Hz",
         "color_hex": "#38BDF8",
         "color_rgb": (56, 189, 248),
@@ -164,11 +164,11 @@ CAST: Dict[str, Dict] = {
         "name": "Zoe",
         "archetype": "The Unfiltered Menace / Knockout Escalator",
         "age": 21,
-        "voice_kokoro": "af_heart",
+        "voice_kokoro": "af_bella",
         "kokoro_lang": "en-us",
-        "kokoro_speed": 1.00,
+        "kokoro_speed": 1.08,
         "voice_edge": "en-US-AvaMultilingualNeural",
-        "voice_rate": "+0%",
+        "voice_rate": "+8%",
         "voice_pitch": "+0Hz",
         "color_hex": "#FB7185",
         "color_rgb": (251, 113, 133),

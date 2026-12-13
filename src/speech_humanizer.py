@@ -79,23 +79,29 @@ def humanize_spoken_text(text: str, emotion: str = "neutral", is_singing: bool =
     for pat, repl in PRONUNCIATION_MAP:
         s = re.sub(pat, repl, s, flags=re.IGNORECASE if pat.lower() == r"\bwifi\b" else 0)
 
-    # 4. Soften ALL-CAPS shouting words (>3 letters) to Title/lower case so TTS uses prosody instead of harsh clipping
-    def _soften_caps(m: re.Match) -> str:
+    # 4. Preserve ALL-CAPS emphasis words for expressive neural actors (only normalize weird >10-char blocks)
+    def _preserve_expressive_caps(m: re.Match) -> str:
         w = m.group(0)
-        if w in {"A.I.", "A.M.", "P.M.", "L.A.", "C.E.O.", "N.P.C."}:
+        if w in {"A.I.", "A.M.", "P.M.", "L.A.", "C.E.O.", "N.P.C.", "WHY", "STILL", "WORSE", "ZERO", "NEVER", "NOT", "ALL", "WAIT"}:
+            return w
+        if len(w) <= 8 and emotion in {"angry", "shocked", "unhinged", "laughing"}:
             return w
         return w.capitalize()
 
-    s = re.sub(r"\b[A-Z]{4,}\b", _soften_caps, s)
+    s = re.sub(r"\b[A-Z]{4,}\b", _preserve_expressive_caps, s)
 
-    # 5. Shape em-dashes and parenthetical beats into natural human micro-pauses
-    s = s.replace("—", ", ")
+    # 5. Shape em-dashes and expressive pauses without flattening exclamation energy!
+    s = s.replace("—", " — ")
     s = re.sub(r"\s*\.\.\.\s*", "... ", s)
 
-    # 6. Add subtle human conversational cadence cues on couch dialogue (not on tight song meter)
+    # 6. Natural human energy cues (conversational breath commas + genuine chuckle lead-in on laughing lines)
     if not is_singing:
-        # Insert a tiny natural breath comma after common conversational openers if missing
         s = re.sub(r"^(Honestly|Statistically|Realistically|Wait|Hold on|Bro|Listen|Look|See)\s+(?=[a-zA-Z])", r"\1, ", s)
+        low_s = s.lower()
+        if emotion == "laughing" and not low_s.startswith(("ha", "lol", "oh ", "okay", "bro", "wait")):
+            s = f"Haha, {s[0].lower()}{s[1:]}" if len(s) > 2 and not s.startswith(("I ", "I'")) else f"Haha, {s}"
+        elif emotion in {"unhinged", "angry"} and not s.endswith(("!", "?")):
+            s = s.rstrip(".") + "!"
 
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
