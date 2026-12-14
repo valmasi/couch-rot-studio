@@ -206,7 +206,11 @@ class TestMetaPublishingAndRetryGates(unittest.TestCase):
                     "token_path": tmp_tok,
                 },
             ), patch("src.meta_client.httpx.get", side_effect=fake_get):
-                auth = client.build_oauth_authorize_url()
+                auth_fb = client.build_oauth_authorize_url(scope_mode="facebook")
+                self.assertIn("pages_manage_posts", auth_fb["url"])
+                self.assertNotIn("instagram_content_publishing", auth_fb["url"])
+
+                auth = client.build_oauth_authorize_url(scope_mode="both")
                 self.assertIn("instagram_content_publishing", auth["url"])
                 self.assertIn("pages_manage_posts", auth["url"])
 
@@ -299,7 +303,17 @@ class TestMetaPublishingAndRetryGates(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with patch("src.meta_client.SETTINGS.meta_token_path", tmp_tok), patch(
+            with patch("src.meta_client.SETTINGS.meta_token_path", tmp_tok), patch.object(
+                client,
+                "get_config",
+                return_value={
+                    "graph_version": "v22.0",
+                    "public_video_base_url": "",
+                    "instagram_target_username": "",
+                    "facebook_target_page_id": "",
+                    "blocked_accounts": "reform_boy_in_london,valma2025",
+                },
+            ), patch(
                 "src.meta_client.httpx.post", side_effect=fake_post
             ), patch("src.meta_client.httpx.get", side_effect=fake_get):
                 ig_res = client.post_instagram_reel_official(PILOT_MP4, "IG caption #reels", poll_interval_sec=0.01)

@@ -23,10 +23,13 @@ from .publish_gates import PublishError, classify_publish_error
 
 META_OAUTH_STATE_FILE = DATA_DIR / "meta_oauth_state.json"
 
-META_REQUIRED_SCOPES = [
+META_FACEBOOK_SCOPES = [
     "pages_show_list",
     "pages_read_engagement",
     "pages_manage_posts",
+]
+
+META_REQUIRED_SCOPES = META_FACEBOOK_SCOPES + [
     "instagram_basic",
     "instagram_content_publishing",
 ]
@@ -133,7 +136,7 @@ class MetaClient:
             "app_secret": (get_runtime_setting("meta_app_secret", SETTINGS.meta_app_secret) or "").strip(),
             "redirect_uri": (
                 get_runtime_setting("meta_redirect_uri", SETTINGS.meta_redirect_uri)
-                or f"http://{SETTINGS.dashboard_host}:{SETTINGS.dashboard_port}/api/meta/oauth/callback"
+                or f"http://localhost:{SETTINGS.dashboard_port}/api/meta/oauth/callback"
             ).strip(),
             "public_video_base_url": (
                 get_runtime_setting("meta_public_video_base_url", SETTINGS.meta_public_video_base_url) or ""
@@ -311,7 +314,7 @@ class MetaClient:
     # =========================================================================
     # META OAUTH2 + NEVER-EXPIRING PAGE TOKEN LADDER + IG BUSINESS DISCOVERY
     # =========================================================================
-    def build_oauth_authorize_url(self, redirect_uri: Optional[str] = None) -> Dict[str, str]:
+    def build_oauth_authorize_url(self, redirect_uri: Optional[str] = None, scope_mode: str = "both") -> Dict[str, str]:
         cfg = self.get_config()
         if not cfg["app_id"] or not cfg["app_secret"]:
             raise ValueError("Set META_APP_ID and META_APP_SECRET first in Settings (or .env).")
@@ -320,20 +323,21 @@ class MetaClient:
 
         META_OAUTH_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         META_OAUTH_STATE_FILE.write_text(
-            json.dumps({"state": state, "redirect_uri": redir, "created_at": int(time.time())}),
+            json.dumps({"state": state, "redirect_uri": redir, "scope_mode": scope_mode, "created_at": int(time.time())}),
             encoding="utf-8",
         )
+        scopes = META_FACEBOOK_SCOPES if scope_mode == "facebook" else META_REQUIRED_SCOPES
         params = {
             "client_id": cfg["app_id"],
             "redirect_uri": redir,
             "state": state,
-            "scope": ",".join(META_REQUIRED_SCOPES),
+            "scope": ",".join(scopes),
             "response_type": "code",
             "auth_type": "rerequest",
         }
         ver = cfg["graph_version"]
         url = f"https://www.facebook.com/{ver}/dialog/oauth?{urllib.parse.urlencode(params)}"
-        return {"url": url, "state": state, "redirect_uri": redir}
+        return {"url": url, "state": state, "redirect_uri": redir, "scope_mode": scope_mode}
 
     def _discover_pages_and_instagram(self, user_or_page_token: str, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Query /me/accounts (or direct Page node if a Page token was pasted) to discover FB Pages + linked IG Business accounts."""

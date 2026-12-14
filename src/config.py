@@ -78,7 +78,7 @@ class Settings:
     meta_graph_version: str = os.getenv("META_GRAPH_VERSION", "v22.0")
     meta_app_id: str = os.getenv("META_APP_ID", "")
     meta_app_secret: str = os.getenv("META_APP_SECRET", "")
-    meta_redirect_uri: str = os.getenv("META_REDIRECT_URI", "http://127.0.0.1:8787/api/meta/oauth/callback")
+    meta_redirect_uri: str = os.getenv("META_REDIRECT_URI", "http://localhost:8787/api/meta/oauth/callback")
     meta_token_path: Path = ROOT_DIR / os.getenv("META_TOKEN_PATH", "data/meta_token.json")
     meta_public_video_base_url: str = os.getenv("META_PUBLIC_VIDEO_BASE_URL", "")
 

@@ -646,7 +646,8 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
               <button class="btn" onclick="saveSettings()">💾 Save Meta Config</button>
-              <button class="btn btn-ghost" onclick="connectMetaOAuth()">🔐 Connect Meta (IG + FB OAuth)</button>
+              <button class="btn btn-ghost" onclick="connectMetaOAuth('facebook')">📘 Connect Facebook Page (OAuth)</button>
+              <button class="btn btn-ghost" onclick="connectMetaOAuth('both')">📸+📘 Connect IG + FB (Full OAuth)</button>
               <button class="btn btn-ghost" onclick="runMetaRetrySweep()">🔁 Run Due Retry Sweep Now</button>
               <button class="btn btn-ghost" style="border-color:var(--zoe);color:var(--zoe)" onclick="disconnectMeta()">🔌 Disconnect Meta</button>
             </div>
@@ -797,9 +798,9 @@
       await loadAll();
     }
 
-    async function connectMetaOAuth() {
+    async function connectMetaOAuth(mode = 'both') {
       await saveSettings();
-      window.location.href = '/api/meta/oauth/start';
+      window.location.href = `/api/meta/oauth/start?mode=${encodeURIComponent(mode)}`;
     }
 
     async function connectMetaToken() {

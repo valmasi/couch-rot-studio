@@ -422,9 +422,10 @@ def api_meta_status() -> Dict[str, Any]:
 
 
 @app.get("/api/meta/oauth/start")
-def api_meta_oauth_start():
+def api_meta_oauth_start(mode: str = "both"):
     try:
-        auth = META.build_oauth_authorize_url()
+        scope_mode = "facebook" if mode.lower() == "facebook" else "both"
+        auth = META.build_oauth_authorize_url(scope_mode=scope_mode)
         return RedirectResponse(url=auth["url"])
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
