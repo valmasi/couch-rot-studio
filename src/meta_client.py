@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import subprocess
+import tempfile
 import time
 import urllib.parse
 import webbrowser
@@ -16,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
+import imageio_ffmpeg
 
 from .config import DATA_DIR, OUTPUT_DIR, SETTINGS
 from .db import get_runtime_setting, utc_now
@@ -726,6 +729,42 @@ class MetaClient:
             "message": f"Published LIVE to Instagram Reels @{tok.get('ig_username') or ig_user_id} (media_id={media_id})!",
         }
 
+    def _prepare_ig_rupload_bytes(self, video_path: Path, max_direct_bytes: int = 14_500_000) -> bytes:
+        """
+        Instagram's rupload.facebook.com worker enforces a ~30-35s ingest timeout (throwing
+        ProcessingFailedError on heavy >15 MB Band Gig MP4s over broadband upstream).
+        Files <= 14.5 MB upload untouched; heavier files get a fast crisp H.264/48kHz-AAC
+        +faststart transcode (~9-12 MB) into a temp file without altering the master short.mp4!
+        """
+        raw_size = video_path.stat().st_size
+        if raw_size <= max_direct_bytes:
+            return video_path.read_bytes()
+        try:
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            with tempfile.TemporaryDirectory(prefix="couchrot_ig_opt_") as td:
+                opt_mp4 = Path(td) / "ig_faststart.mp4"
+                proc = subprocess.run(
+                    [
+                        ff, "-y", "-i", str(video_path),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                        "-maxrate", "2200k", "-bufsize", "4400k", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
+                        "-movflags", "+faststart", "-loglevel", "error",
+                        str(opt_mp4),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=90,
+                    check=False,
+                )
+                if proc.returncode == 0 and opt_mp4.exists() and opt_mp4.stat().st_size > 100_000:
+                    opt_bytes = opt_mp4.read_bytes()
+                    if len(opt_bytes) < raw_size:
+                        return opt_bytes
+        except Exception:
+            pass
+        return video_path.read_bytes()
+
     def post_instagram_reel_official(
         self,
         video_path: Path,
@@ -753,7 +792,7 @@ class MetaClient:
         base = self._graph_base(cfg)
         access_token = tok["page_access_token"]
         ig_user_id = tok["ig_user_id"]
-        video_bytes = video_path.read_bytes()
+        video_bytes = self._prepare_ig_rupload_bytes(video_path)
         file_size = len(video_bytes)
 
         container_id = ""
