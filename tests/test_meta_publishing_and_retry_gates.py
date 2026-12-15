@@ -248,8 +248,9 @@ class TestMetaPublishingAndRetryGates(unittest.TestCase):
                 hdrs = kwargs["headers"]
                 self.assertEqual(hdrs["Authorization"], "OAuth page_tok_live")
                 self.assertEqual(hdrs["offset"], "0")
-                self.assertEqual(hdrs["file_size"], str(real_size))
-                self.assertEqual(len(kwargs["content"]), real_size)
+                self.assertEqual(int(hdrs["file_size"]), len(kwargs["content"]))
+                self.assertGreater(len(kwargs["content"]), 100_000)
+                self.assertLessEqual(len(kwargs["content"]), real_size)
                 return FakeResp(200, {"success": True})
             # Instagram Phase 4: media_publish
             if "/1784140000999/media_publish" in url:

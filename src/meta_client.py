@@ -729,25 +729,41 @@ class MetaClient:
             "message": f"Published LIVE to Instagram Reels @{tok.get('ig_username') or ig_user_id} (media_id={media_id})!",
         }
 
-    def _prepare_ig_rupload_bytes(self, video_path: Path, max_direct_bytes: int = 14_500_000) -> bytes:
+    def _prepare_ig_rupload_bytes(self, video_path: Path, max_direct_bytes: int = 8_500_000) -> bytes:
         """
-        Instagram's rupload.facebook.com worker enforces a ~30-35s ingest timeout (throwing
-        ProcessingFailedError on heavy >15 MB Band Gig MP4s over broadband upstream).
-        Files <= 14.5 MB upload untouched; heavier files get a fast crisp H.264/48kHz-AAC
-        +faststart transcode (~9-12 MB) into a temp file without altering the master short.mp4!
+        Instagram's rupload.facebook.com worker enforces a strict ~30-35s ingest timeout
+        (throwing ProcessingFailedError when broadband upstream takes >35s).
+        Files <= 8.5 MB upload untouched; larger files (like 27 MB Band Gigs) get a fast
+        duration-aware H.264/48kHz-AAC +faststart transcode targeting ~7.0 MB so upload
+        completes in ~15-20s with generous margin — leaving the master short.mp4 untouched!
         """
         raw_size = video_path.stat().st_size
         if raw_size <= max_direct_bytes:
             return video_path.read_bytes()
         try:
             ff = imageio_ffmpeg.get_ffmpeg_exe()
+            # Probe exact duration to compute exact target video bitrate for ~7.0 MB payload
+            probe = subprocess.run([ff, "-hide_banner", "-i", str(video_path)], stderr=subprocess.PIPE, text=True, timeout=10, check=False)
+            m_dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
+            dur = (
+                int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3))
+                if m_dur
+                else 42.0
+            )
+            dur = max(5.0, dur)
+            # Target ~6.8 MB total (well under 8.5 MB -> ~15-18s upload on 3 Mbps broadband!)
+            target_v_kbps = max(750, min(1650, int((6.8 * 8192.0 / dur) - 128.0)))
+            scale_args = ["-vf", "scale=720:1280"] if dur > 35.0 or target_v_kbps < 1350 else []
+
             with tempfile.TemporaryDirectory(prefix="couchrot_ig_opt_") as td:
                 opt_mp4 = Path(td) / "ig_faststart.mp4"
                 proc = subprocess.run(
                     [
                         ff, "-y", "-i", str(video_path),
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-                        "-maxrate", "2200k", "-bufsize", "4400k", "-pix_fmt", "yuv420p",
+                        *scale_args,
+                        "-c:v", "libx264", "-preset", "veryfast",
+                        "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.12)}k",
+                        "-bufsize", f"{target_v_kbps * 2}k", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
                         "-movflags", "+faststart", "-loglevel", "error",
                         str(opt_mp4),
