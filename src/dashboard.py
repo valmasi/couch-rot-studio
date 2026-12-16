@@ -185,7 +185,14 @@ def api_overview() -> Dict[str, Any]:
             "rendered_videos": rendered_count,
         },
         "llm": ROUTER.probe_backends(),
-        "voice_engine": "Multilingual v2 HD Actors ($0) + Comedy Laughs",
+        "voice_engine": {
+            "pocket_tts": "Kyutai Pocket-TTS Neural Actors ($0 Local CPU) + Comedy Laughs",
+            "edge_hd": "Multilingual v2 HD Actors ($0) + Comedy Laughs",
+            "kokoro": "Kokoro-82M Offline Actors ($0) + Comedy Laughs",
+        }.get(
+            (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "pocket_tts").lower(),
+            "Kyutai Pocket-TTS Neural Actors ($0 Local CPU) + Comedy Laughs",
+        ),
         "youtube": YOUTUBE.status(),
         "tiktok": TIKTOK.status(),
         "meta": META.status(),
