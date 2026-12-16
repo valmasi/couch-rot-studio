@@ -68,7 +68,7 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
             vq = tl["voice_quality"]
             print("\n[COUCH GATE REPORT]", json.dumps(vq, indent=2))
 
-            self.assertIn(tl["voice_engine"], {"edge-multilingual-hd", "kokoro-82m"})
+            self.assertIn(tl["voice_engine"], {"pocket-tts-neural", "edge-multilingual-hd", "kokoro-82m"})
             self.assertIsNotNone(vq)
             self.assertTrue(vq["passed"], f"Couch banter should pass gate, got failures: {vq['failures']}")
             self.assertGreaterEqual(vq["human_voice_score"], 80.0)
@@ -109,7 +109,7 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
             vq = tl["voice_quality"]
             print("\n[BAND GIG GATE REPORT]", json.dumps(vq, indent=2))
 
-            self.assertIn(tl["voice_engine"], {"edge-multilingual-hd", "kokoro-82m"})
+            self.assertIn(tl["voice_engine"], {"pocket-tts-neural", "edge-multilingual-hd", "kokoro-82m"})
             self.assertTrue(vq["passed"], f"Band gig should pass gate, got failures: {vq['failures']}")
             self.assertEqual(vq["metrics"]["collision_pct"], 0.0)
             self.assertGreaterEqual(vq["metrics"]["vocal_snr_db"], 5.5)

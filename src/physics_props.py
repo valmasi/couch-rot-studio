@@ -546,12 +546,10 @@ def simulate_pymunk_props(
         active_props.append(rec)
         return rec
 
-    # On Couch Shorts, place 2 lived-in resting props on the sofa cushion gaps (y=1188, cleanly below busts!)
-    # so when Jax SLAMS the couch, real physics launches them skyward!
+    # Place 1 clean lived-in resting prop low on the foreground sofa cushion gap (never overlapping collars/chests!)
     _, rest_prop_kind = choose_contextual_props(candidate)
     if not is_band_gig:
-        spawn_prop(rest_prop_kind, (388.0, 1192.0), (0.0, 0.0), 0.0, frame_idx=0, angle_rad=0.14)
-        spawn_prop("ENERGY_CAN", (694.0, 1190.0), (0.0, 0.0), 0.0, frame_idx=0, angle_rad=-0.20)
+        spawn_prop(rest_prop_kind, (365.0, 1218.0), (0.0, 0.0), 0.0, frame_idx=0, angle_rad=0.06)
 
     # Index scheduled cues by exact trigger frame
     cues_by_frame: Dict[int, List[Dict[str, Any]]] = {}

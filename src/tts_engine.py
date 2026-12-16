@@ -1,14 +1,21 @@
 """
-High-Energy Human Voice Engine: Microsoft Multilingual v2 HD Neural Actors (`edge-tts` $0/mo)
-+ Lively Kokoro-82M Offline Fallback + Broadcast Podcast Mic EQ + Subtle Audience Laugh Layer.
+Ultra-Human Neural Voice Engine:
+- Tier 1 (Default, $0/mo Local Offline CPU): Kyutai Pocket-TTS 100M Flow-Matching Neural Actors
+  (`marius` = Jax, `charles` = Milo, `cosette` = Zoe) — 24 kHz native, ~0.55x RTF on CPU, real human
+  breathing & comedic inflection, ZERO newsreader stiffness or robotic vocoder artifacts!
+- Tier 2 Fallback: Microsoft Multilingual v2 HD Neural Actors (`edge-tts`, $0/mo)
+- Tier 3 Fallback: Offline Kokoro-82M ONNX (`am_puck`, `bm_fable`, `af_bella`)
++ Subtle Shared 3 AM Living-Room Glue + Subtle Comedy-Cellar Audience Laugh Layer + Real Whisper Word Sync.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -24,7 +31,34 @@ from .config import CAST, DATA_DIR, SETTINGS
 from .db import get_runtime_setting
 from .sfx_engine import SR, generate_lofi_bed, synth_sfx
 from .speech_humanizer import humanize_spoken_text
-from .voice_quality_gate import evaluate_audio_human_quality
+from .voice_quality_gate import evaluate_audio_human_quality, extract_and_align_word_timestamps
+
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+_POCKET_LOCK = threading.RLock()
+_POCKET_MODEL = None
+_POCKET_FAILED = False
+_POCKET_VOICE_STATES: Dict[str, Any] = {}
+
+POCKET_EMOTION_TEMP_DELTA: Dict[str, float] = {
+    "unhinged": 0.10,
+    "angry": 0.09,
+    "shocked": 0.08,
+    "laughing": 0.07,
+    "smug": 0.03,
+    "neutral": 0.00,
+    "deadpan": -0.07,
+}
+
+POCKET_EMOTION_PACE: Dict[str, float] = {
+    "unhinged": 1.00,
+    "angry": 1.00,
+    "shocked": 0.99,
+    "laughing": 0.99,
+    "smug": 0.98,
+    "neutral": 0.99,
+    "deadpan": 0.97,
+}
 
 KOKORO_DIR = DATA_DIR / "models" / "kokoro"
 KOKORO_MODEL_PATH = KOKORO_DIR / "kokoro-v1.0.int8.onnx"
@@ -57,6 +91,103 @@ KOKORO_EMOTION_SPEED: Dict[str, float] = {
     "neutral": 1.05,
     "deadpan": 1.01,
 }
+
+
+def get_pocket_tts_engine():
+    """Lazy thread-safe singleton loader for Kyutai Pocket-TTS 100M Flow-Matching CPU Neural Actors."""
+    global _POCKET_MODEL, _POCKET_FAILED
+    if _POCKET_FAILED:
+        return None
+    if _POCKET_MODEL is not None:
+        return _POCKET_MODEL
+    with _POCKET_LOCK:
+        if _POCKET_MODEL is not None:
+            return _POCKET_MODEL
+        if _POCKET_FAILED:
+            return None
+        try:
+            from pocket_tts import TTSModel
+
+            _POCKET_MODEL = TTSModel.load_model(temp=0.52)
+            return _POCKET_MODEL
+        except Exception:
+            _POCKET_FAILED = True
+            return None
+
+
+def _get_pocket_voice_state(model, voice_name: str):
+    if voice_name not in _POCKET_VOICE_STATES:
+        _POCKET_VOICE_STATES[voice_name] = model.get_state_for_audio_prompt(voice_name)
+    return _POCKET_VOICE_STATES[voice_name]
+
+
+def _apply_gentle_tempo(pcm: np.ndarray, tempo: float) -> np.ndarray:
+    """Apply transparent WSOLA tempo adjustment (ZERO pitch warp) only when meaningfully different from 1.0."""
+    tempo = max(0.84, min(1.18, float(tempo)))
+    if len(pcm) < 400 or abs(tempo - 1.0) < 0.025:
+        return pcm
+    ff = imageio_ffmpeg.get_ffmpeg_exe()
+    proc = subprocess.run(
+        [
+            ff, "-y",
+            "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+            "-filter:a", f"atempo={tempo:.4f}",
+            "-f", "f32le", "-ar", str(SR), "-ac", "1", "-loglevel", "error", "pipe:1",
+        ],
+        input=pcm.astype(np.float32).tobytes(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode == 0 and len(proc.stdout) > 400:
+        return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    return pcm
+
+
+def _synth_line_pocket_tts(
+    spoken_text: str,
+    speaker: str,
+    emotion: str,
+    pace_scale: float,
+    is_singing: bool,
+) -> Optional[np.ndarray]:
+    """Synthesize one genuinely human conversational or performance line via local Kyutai Pocket-TTS."""
+    model = get_pocket_tts_engine()
+    if model is None:
+        return None
+    char = CAST.get(speaker, CAST["JAX"])
+    vname = str(char.get("voice_pocket", "marius"))
+    base_temp = float(char.get("pocket_temp", 0.55))
+    emo_delta = POCKET_EMOTION_TEMP_DELTA.get(emotion, 0.0)
+    sing_boost = 0.06 if is_singing else 0.0
+    final_temp = max(0.34, min(0.70, base_temp + emo_delta + sing_boost))
+
+    with _POCKET_LOCK:
+        state = _get_pocket_voice_state(model, vname)
+        model.temp = final_temp
+        audio_t = model.generate_audio(state, spoken_text)
+        pcm_raw = audio_t.numpy() if hasattr(audio_t, "numpy") else np.asarray(audio_t, dtype=np.float32)
+        orig_sr = int(getattr(model, "sample_rate", 24000))
+
+    pcm_44k = _resample_to_44k(np.asarray(pcm_raw, dtype=np.float32).reshape(-1), orig_sr)
+    pcm_44k = _trim_silence_gentle(pcm_44k, threshold=0.006, pad_sec=0.042)
+
+    base_pace = float(char.get("pocket_pace", 0.99))
+    emo_pace = POCKET_EMOTION_PACE.get(emotion, 0.99)
+    # Pocket-TTS is naturally brisk: keep pure untouched 1.0x on Couch; slightly relaxed groovy 0.91x on Band Gigs!
+    sing_pace = 0.90 if is_singing else 1.0
+    target_tempo = ((base_pace * 0.5 + emo_pace * 0.5) * sing_pace) * float(pace_scale)
+
+    # Automatic anti-rush guard: if Pocket-TTS delivered a dense line too fast (>3.75 WPS), relax gently!
+    wc = len(spoken_text.split())
+    raw_dur = max(0.25, len(pcm_44k) / float(SR))
+    raw_wps = wc / raw_dur
+    max_target_wps = 3.25 if is_singing else 3.65
+    if wc >= 5 and (raw_wps * target_tempo) > max_target_wps:
+        target_tempo = max(0.84, max_target_wps / raw_wps)
+
+    pcm_44k = _apply_gentle_tempo(pcm_44k, target_tempo)
+    return pcm_44k
 
 
 def get_kokoro_engine():
@@ -119,13 +250,16 @@ def _trim_silence_gentle(pcm: np.ndarray, threshold: float = 0.007, pad_sec: flo
     return out
 
 
-def _polish_human_voice(pcm: np.ndarray, target_rms: float = 0.185, hype_boost: float = 1.0) -> np.ndarray:
+def _polish_human_voice(
+    pcm: np.ndarray,
+    target_rms: float = 0.185,
+    hype_boost: float = 1.0,
+    is_pocket: bool = False,
+) -> np.ndarray:
     """
-    Warm Adult-Swim / Broadcast Podcast Booth EQ + transparent energy dynamics (ZERO metallic distortion!):
-    1. 80 Hz Butterworth high-pass removes sub rumble
-    2. Subtle warm chest presence (165-340 Hz) so young voices sound rich & punchy on phone speakers
-    3. Crisp +2.1 dB air & consonant sparkle (>3.0 kHz)
-    4. Clean linear RMS gain + transparent soft ceiling only above 0.84
+    Warm Adult-Swim / Broadcast Podcast Mic EQ + transparent dynamics (ZERO metallic distortion!):
+    - For Kyutai Pocket-TTS: preserves native intimate microphone warmth & natural human breath
+    - For Edge/Kokoro: adds subtle warmth & consonant presence so phone speakers stay crisp
     """
     if len(pcm) < 128:
         return pcm
@@ -133,16 +267,18 @@ def _polish_human_voice(pcm: np.ndarray, target_rms: float = 0.185, hype_boost: 
     try:
         from scipy.signal import butter, sosfilt
 
-        sos_hp = butter(2, 80.0, btype="highpass", fs=SR, output="sos")
+        sos_hp = butter(2, 75.0 if is_pocket else 80.0, btype="highpass", fs=SR, output="sos")
         sig = sosfilt(sos_hp, sig).astype(np.float32)
 
-        sos_warm = butter(2, [160.0, 340.0], btype="bandpass", fs=SR, output="sos")
+        sos_warm = butter(2, [155.0, 330.0], btype="bandpass", fs=SR, output="sos")
         warm = sosfilt(sos_warm, sig).astype(np.float32)
 
-        sos_air = butter(2, 3000.0, btype="highpass", fs=SR, output="sos")
+        sos_air = butter(2, 3400.0 if is_pocket else 3000.0, btype="highpass", fs=SR, output="sos")
         air = sosfilt(sos_air, sig).astype(np.float32)
 
-        sig = sig + warm * 0.16 + air * 0.24
+        warm_amt = 0.11 if is_pocket else 0.16
+        air_amt = 0.10 if is_pocket else 0.24
+        sig = sig + warm * warm_amt + air * air_amt
     except Exception:
         pass
 
@@ -157,6 +293,33 @@ def _polish_human_voice(pcm: np.ndarray, target_rms: float = 0.185, hype_boost: 
         excess = np.abs(leveled[over]) - 0.84
         leveled[over] = sign * (0.84 + 0.13 * np.tanh(excess / 0.13))
     return leveled.astype(np.float32)
+
+
+def _add_subtle_living_room_glue(voice_mono: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Ultra-subtle shared 3 AM living-room early reflections (11ms L / 18ms R, -23 dB, inverted R)
+    so Jax, Milo, and Zoe sound physically present on the SAME couch with zero mono comb-filtering!
+    """
+    n = len(voice_mono)
+    if n < 2048:
+        return np.zeros(n, dtype=np.float32), np.zeros(n, dtype=np.float32)
+    room = voice_mono.copy()
+    try:
+        from scipy.signal import butter, sosfilt
+
+        sos = butter(2, [260.0, 2300.0], btype="bandpass", fs=SR, output="sos")
+        room = sosfilt(sos, room).astype(np.float32)
+    except Exception:
+        pass
+    dl = int(0.011 * SR)
+    dr = int(0.018 * SR)
+    out_l = np.zeros(n, dtype=np.float32)
+    out_r = np.zeros(n, dtype=np.float32)
+    if dl < n:
+        out_l[dl:] = room[: n - dl] * 0.068
+    if dr < n:
+        out_r[dr:] = -room[: n - dr] * 0.068
+    return out_l, out_r
 
 
 def _decode_mp3_to_pcm(mp3_path: Path) -> np.ndarray:
@@ -209,16 +372,26 @@ def synthesize_character_line(
     is_singing: bool = False,
 ) -> Tuple[np.ndarray, str]:
     """
-    Synthesize an energetic, expressive human character line.
-    Primary: Microsoft Multilingual v2 HD Neural Actors ($0/mo, zero INT8 metallic buzz).
-    Offline Fallback: Lively Kokoro-82M (`am_puck`, `bm_fable`, `af_bella`).
+    Synthesize a genuinely natural, expressive human character line:
+    - Tier 1 (Default): Kyutai Pocket-TTS 100M Flow-Matching Neural Actors ($0/mo local CPU, ~0.55x RTF)
+    - Tier 2 Fallback: Microsoft Multilingual v2 HD Neural Actors (`edge-tts`)
+    - Tier 3 Fallback: Offline Kokoro-82M (`am_puck`, `bm_fable`, `af_bella`)
     """
     char = CAST.get(speaker, CAST["JAX"])
     spoken_text = humanize_spoken_text(text, emotion=emotion, is_singing=is_singing)
-    pref = (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "edge_hd").lower()
-    hype = 1.08 if (is_singing or emotion in {"unhinged", "angry", "shocked"}) else 1.0
+    pref = (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "pocket_tts").lower()
+    hype = 1.07 if (is_singing or emotion in {"unhinged", "angry", "shocked"}) else 1.0
 
-    # Tier 1: High-Energy Multilingual v2 HD Neural Actors (unless user explicitly forces local kokoro)
+    # Tier 1: Kyutai Pocket-TTS Flow-Matching Neural Actors (natural human cadence, breaths, zero robotic sheen!)
+    if pref in {"pocket_tts", "pocket", "auto", ""}:
+        try:
+            pcm_pocket = _synth_line_pocket_tts(spoken_text, speaker, emotion, pace_scale, is_singing)
+            if pcm_pocket is not None and len(pcm_pocket) > int(0.18 * SR):
+                return _polish_human_voice(pcm_pocket, hype_boost=hype, is_pocket=True), "pocket-tts-neural"
+        except Exception:
+            pass
+
+    # Tier 2: Microsoft Multilingual v2 HD Neural Actors
     if pref != "kokoro":
         with tempfile.TemporaryDirectory(prefix="couchrot_edge_") as td:
             mp3_path = Path(td) / "line.mp3"
@@ -227,12 +400,12 @@ def synthesize_character_line(
                     asyncio.run(_synth_line_edge_hd(spoken_text, speaker, emotion, pace_scale, is_singing, mp3_path))
                     if mp3_path.exists() and mp3_path.stat().st_size > 800:
                         pcm = _trim_silence_gentle(_decode_mp3_to_pcm(mp3_path))
-                        return _polish_human_voice(pcm, hype_boost=hype), "edge-multilingual-hd"
+                        return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False), "edge-multilingual-hd"
                 except Exception:
                     if attempt < 2:
                         time.sleep(0.45 * (attempt + 1))
 
-    # Tier 2: Offline Lively Kokoro-82M Actor Fallback (am_puck / bm_fable / af_bella)
+    # Tier 3: Offline Lively Kokoro-82M Actor Fallback (am_puck / bm_fable / af_bella)
     kokoro = get_kokoro_engine()
     if kokoro is not None:
         try:
@@ -250,7 +423,7 @@ def synthesize_character_line(
             )
             pcm = _resample_to_44k(np.asarray(samples, dtype=np.float32), orig_sr)
             pcm = _trim_silence_gentle(pcm)
-            return _polish_human_voice(pcm, hype_boost=hype), "kokoro-82m"
+            return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False), "kokoro-82m"
         except Exception:
             pass
 
@@ -269,11 +442,12 @@ def synthesize_lines_batch(
     is_singing: bool = False,
 ) -> List[Tuple[np.ndarray, str]]:
     """
-    Fast concurrent synthesis of all lines in an episode via asyncio.Semaphore(4).
-    Cuts Edge Multilingual HD synthesis time ~3.5x while preserving automatic per-line retry & Kokoro fallback.
+    Synthesize all lines in an episode:
+    - For local Kyutai Pocket-TTS (default): sequential lock-protected inference (~0.55x RTF, low RAM)
+    - For cloud Edge Multilingual HD: concurrent asyncio.Semaphore(4) with automatic fallback
     """
-    pref = (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "edge_hd").lower()
-    if pref == "kokoro" or not specs:
+    pref = (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "pocket_tts").lower()
+    if pref in {"pocket_tts", "pocket", "auto", "", "kokoro"} or not specs:
         return [
             synthesize_character_line(t, spk, emo, pace_scale=pace_scale, is_singing=is_singing)
             for t, spk, emo in specs
@@ -361,29 +535,29 @@ def build_audio_track(
     pcms: List[np.ndarray] = [r[0] for r in synth_res]
     engines_used: List[str] = [r[1] for r in synth_res]
 
-    # Snappy, energetic 3 AM friend turn-taking — ZERO colliding simultaneous sentences!
-    cursor_sec = 0.16
+    # Natural, snappy 3 AM friend-group turn-taking — ZERO colliding simultaneous sentences!
+    cursor_sec = 0.14
     placed_lines: List[Dict[str, Any]] = []
     sfx_events: List[Dict[str, Any]] = []
 
     for i, (line, pcm) in enumerate(zip(lines, pcms)):
-        dur = max(0.42, len(pcm) / SR)
+        dur = max(0.38, len(pcm) / SR)
         if i > 0:
             prev_sfx = lines[i - 1].get("sfx", "none")
             prev_text = lines[i - 1].get("text", "")
             prev_wc = len(prev_text.split())
             cur_wc = len(line.get("text", "").split())
             if line.get("interrupt"):
-                cursor_sec += 0.05
+                cursor_sec += 0.04
             elif prev_sfx in {"boom", "sting", "rimshot"}:
                 # Let punchline SFX & subtle background audience chuckle breathe!
-                cursor_sec += 0.44
+                cursor_sec += 0.38
             elif cur_wc <= 5 or prev_wc <= 5:
-                cursor_sec += 0.26
-            elif prev_text.endswith(("?", "!")):
-                cursor_sec += 0.22
-            else:
                 cursor_sec += 0.17
+            elif prev_text.endswith(("?", "!")):
+                cursor_sec += 0.16
+            else:
+                cursor_sec += 0.12
 
         start_sec = cursor_sec
         end_sec = start_sec + dur
@@ -449,20 +623,23 @@ def build_audio_track(
 
     clean_lines = [{k: v for k, v in item.items() if k != "pcm"} for item in placed_lines]
     aud_l, aud_r, laugh_events = build_audience_laugh_bed(clean_lines, total_samples, voice_mix, is_band_gig=False)
+    room_l, room_r = _add_subtle_living_room_glue(voice_mix)
     backing_mono = sfx_bed + 0.5 * (aud_l + aud_r)
 
-    # Natural couch stereo imaging (Jax slightly left, Milo center, Zoe slightly right)
+    # Natural couch stereo imaging + subtle shared 3 AM living-room room glue
     left = (
-        speaker_tracks["JAX"] * 1.06
+        speaker_tracks["JAX"] * 1.05
         + speaker_tracks["MILO"] * 0.99
-        + speaker_tracks["ZOE"] * 0.89
+        + speaker_tracks["ZOE"] * 0.90
+        + room_l
         + sfx_bed
         + aud_l
     )
     right = (
-        speaker_tracks["JAX"] * 0.89
+        speaker_tracks["JAX"] * 0.90
         + speaker_tracks["MILO"] * 0.99
-        + speaker_tracks["ZOE"] * 1.06
+        + speaker_tracks["ZOE"] * 1.05
+        + room_r
         + sfx_bed
         + aud_r
     )
@@ -490,7 +667,7 @@ def build_audio_track(
             vals.append(round(min(1.0, rms * 4.2), 3))
         envelopes[spk] = vals
 
-    primary_engine = engines_used[0] if engines_used else "edge-multilingual-hd"
+    primary_engine = engines_used[0] if engines_used else "pocket-tts-neural"
     voice_quality: Optional[Dict[str, Any]] = None
     if run_quality_gate:
         voice_quality = evaluate_audio_human_quality(
@@ -502,6 +679,8 @@ def build_audio_track(
             is_band_gig=False,
             voice_engine_used=primary_engine,
         )
+    else:
+        extract_and_align_word_timestamps(output_wav, clean_lines)
 
     return {
         "audio_path": str(output_wav),

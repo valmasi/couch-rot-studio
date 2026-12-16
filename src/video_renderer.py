@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import imageio_ffmpeg
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from .arm_rig import render_character_arms_layer, simulate_character_arms
 from .character_animator import (
@@ -23,7 +23,7 @@ from .character_animator import (
     simulate_cast_performance,
     warp_character_puppet_mesh,
 )
-from .config import CAST, OUTPUT_DIR, SPRITES_DIR
+from .config import ASSETS_DIR, CAST, OUTPUT_DIR, SPRITES_DIR
 from .music_engine import GIG_SETS, build_band_gig_audio_track
 from .physics_props import (
     build_instrumentless_band_sprite,
@@ -37,18 +37,32 @@ from .tts_engine import build_audio_track
 W, H = 1080, 1920
 
 
-@lru_cache(maxsize=32)
+FONTS_DIR = ASSETS_DIR / "fonts"
+
+
+@lru_cache(maxsize=64)
 def _load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
-    candidates = [
-        "C:/Windows/Fonts/impact.ttf",
-        "C:/Windows/Fonts/ariblk.ttf",
-        "C:/Windows/Fonts/arialbd.ttf" if bold else "C:/Windows/Fonts/arial.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf" if bold else "C:/Windows/Fonts/segoeui.ttf",
-    ]
+    """Load modern rounded-geometric creator fonts (Rubik / Montserrat) instead of 2012 Impact."""
+    if bold:
+        candidates = [
+            FONTS_DIR / "Rubik-ExtraBold.ttf",
+            FONTS_DIR / "Montserrat-ExtraBold.ttf",
+            FONTS_DIR / "Rubik-Bold.ttf",
+            Path("C:/Windows/Fonts/segoeuib.ttf"),
+            Path("C:/Windows/Fonts/arialbd.ttf"),
+        ]
+    else:
+        candidates = [
+            FONTS_DIR / "Rubik-Bold.ttf",
+            FONTS_DIR / "Rubik-SemiBold.ttf",
+            FONTS_DIR / "Montserrat-ExtraBold.ttf",
+            Path("C:/Windows/Fonts/segoeui.ttf"),
+            Path("C:/Windows/Fonts/arial.ttf"),
+        ]
     for path in candidates:
-        if Path(path).exists():
+        if path.exists():
             try:
-                return ImageFont.truetype(path, size)
+                return ImageFont.truetype(str(path), size)
             except Exception:
                 continue
     return ImageFont.load_default()
@@ -229,8 +243,8 @@ def _draw_cutaway_card(
     # Top neon accent strip
     d.rounded_rectangle([x0 + 6, y0 + 6, x1 - 6, y0 + 28], radius=12, fill=(*accent_rgb, 255))
 
-    # Wrap text into max 2 lines cleanly
-    words = text.upper().split()
+    # Wrap text into max 2 clean natural lines (Title/Sentence case, zero Impact shouting!)
+    words = text.strip().split()
     lines: List[str] = []
     cur = ""
     for w in words:
@@ -246,10 +260,113 @@ def _draw_cutaway_card(
     lines = lines[:2]
 
     if len(lines) == 1:
-        _draw_outlined_text(d, (W // 2, y0 + card_h // 2 + 12), lines[0], font_cutaway, (255, 255, 255), stroke=5)
+        _draw_outlined_text(d, (W // 2, y0 + card_h // 2 + 10), lines[0], font_cutaway, (255, 255, 255), stroke=3)
     else:
-        _draw_outlined_text(d, (W // 2, y0 + 72), lines[0], font_cutaway, (255, 255, 255), stroke=5)
-        _draw_outlined_text(d, (W // 2, y0 + 125), lines[1], font_cutaway, accent_rgb, stroke=5)
+        _draw_outlined_text(d, (W // 2, y0 + 72), lines[0], font_cutaway, (255, 255, 255), stroke=3)
+        _draw_outlined_text(d, (W // 2, y0 + 125), lines[1], font_cutaway, accent_rgb, stroke=3)
+
+
+# Rich high-contrast translucent highlight pill colors matched cleanly to each character (white text on top pops!)
+SUBTITLE_PILL_RGB: Dict[str, Tuple[int, int, int]] = {
+    "JAX": (218, 126, 12),   # Warm vibrant amber
+    "MILO": (12, 132, 206),  # Crisp electric cerulean
+    "ZOE": (216, 54, 92),    # Punchy rose-coral
+    "ALL": (212, 148, 10),   # Concert anthem gold
+}
+
+_CLAUSE_BREAK_STARTERS = {
+    "and", "but", "or", "so", "because", "that", "when", "while", "if",
+    "before", "until", "then", "which", "where", "unless", "though",
+}
+
+
+def _group_words_into_phrases(words: List[Dict[str, Any]]) -> List[List[Tuple[int, Dict[str, Any]]]]:
+    """
+    Chunk dialogue words along natural punctuation and clause boundaries (2-5 words, max ~32 chars)
+    so captions flow like hand-edited creator Reels instead of awkward mid-clause robotic cuts.
+    """
+    phrases: List[List[Tuple[int, Dict[str, Any]]]] = []
+    cur: List[Tuple[int, Dict[str, Any]]] = []
+    cur_chars = 0
+
+    for idx, w_obj in enumerate(words):
+        raw_w = str(w_obj.get("word", "")).strip()
+        if not raw_w:
+            continue
+        low_clean = raw_w.lower().strip(".,!?;:\"'()—-")
+
+        # Natural split BEFORE a conjunction/clause starter if current phrase already has substance
+        if (
+            cur
+            and low_clean in _CLAUSE_BREAK_STARTERS
+            and (len(cur) >= 3 or cur_chars >= 18)
+        ):
+            phrases.append(cur)
+            cur = []
+            cur_chars = 0
+
+        # Hard phrase ceiling so screen stays clean & breathable (max 5 words or ~32 chars)
+        next_chars = cur_chars + (1 if cur else 0) + len(raw_w)
+        if cur and (len(cur) >= 5 or (next_chars > 32 and len(cur) >= 2)):
+            phrases.append(cur)
+            cur = []
+            cur_chars = 0
+            next_chars = len(raw_w)
+
+        cur.append((idx, w_obj))
+        cur_chars = next_chars
+
+        # Hard break AFTER terminal punctuation (. ! ? ; : —), soft break AFTER comma if >=2 words
+        if raw_w.endswith((".", "!", "?", ";", ":", "—")):
+            phrases.append(cur)
+            cur = []
+            cur_chars = 0
+        elif raw_w.endswith(",") and (len(cur) >= 2 or cur_chars >= 12):
+            phrases.append(cur)
+            cur = []
+            cur_chars = 0
+
+    if cur:
+        phrases.append(cur)
+
+    # Rebalance any awkward single-word orphan at the end (unless preceded by sentence-ending punctuation)
+    if len(phrases) >= 2 and len(phrases[-1]) == 1:
+        prev_last_word = str(phrases[-2][-1][1].get("word", ""))
+        if not prev_last_word.endswith((".", "!", "?", ";", ":")) and len(phrases[-2]) >= 4:
+            phrases[-1].insert(0, phrases[-2].pop())
+
+    return phrases
+
+
+def _split_phrase_into_rows(
+    phrase: List[Tuple[int, Dict[str, Any]]],
+    draw: ImageDraw.ImageDraw,
+    font_base: ImageFont.FreeTypeFont,
+    space_w: float,
+    max_row_w: float = 820.0,
+) -> List[List[Tuple[int, Dict[str, Any]]]]:
+    """Keep short natural phrases on 1 clean line; split longer phrases at the most balanced natural break."""
+    if len(phrase) <= 2:
+        return [phrase]
+    widths = [draw.textlength(str(w["word"]), font=font_base) for _, w in phrase]
+    total_w = sum(widths) + space_w * max(0, len(widths) - 1)
+    if total_w <= max_row_w and len(phrase) <= 4:
+        return [phrase]
+
+    # Pick split k in [1..n-1] that balances both rows cleanly, preferring commas/clause breaks
+    best_k = (len(phrase) + 1) // 2
+    best_score = 1e9
+    for k in range(1, len(phrase)):
+        w1 = sum(widths[:k]) + space_w * max(0, k - 1)
+        w2 = sum(widths[k:]) + space_w * max(0, len(phrase) - k - 1)
+        imbalance = abs(w1 - w2) + max(0.0, w1 - max_row_w) * 2.5 + max(0.0, w2 - max_row_w) * 2.5
+        prev_w = str(phrase[k - 1][1]["word"])
+        if prev_w.endswith((",", "—", ";", ":")):
+            imbalance -= 140.0
+        if imbalance < best_score:
+            best_score = imbalance
+            best_k = k
+    return [phrase[:best_k], phrase[best_k:]]
 
 
 def _draw_kinetic_subtitles(
@@ -260,25 +377,24 @@ def _draw_kinetic_subtitles(
     font_sub_pop: ImageFont.FreeTypeFont,
     font_badge: ImageFont.FreeTypeFont,
 ) -> None:
-    """Render viral Gen-Z word-by-word kinetic captions in the YouTube Shorts safe center-lower zone."""
+    """
+    Render clean, organic, CapCut/Reels-native dynamic captions in natural Sentence Case:
+    - ZERO clunky mid-screen speaker name box pill (speaker spotlight + subtle active-word tint already tell who's talking!)
+    - Clause-aware natural phrasing + real millisecond Whisper word sync
+    - Zero horizontal word jitter + proportional natural word spacing
+    - Soft feathered drop shadow + crisp thin 3px outline + translucent rounded highlight behind active word
+    - Smooth 85ms phrase glide-in + 110ms damped micro-pop on the spoken word
+    """
     if not active_line:
         return
     words = active_line.get("words", [])
     if not words:
         return
 
-    spk = active_line["speaker"]
-    if spk == "ALL":
-        accent = (250, 204, 21)  # Bright gold anthem chorus color!
-        pill_label = "♫ ALL THREE ♫"
-        pill_w = 248
-    else:
-        char_info = CAST.get(spk, CAST["JAX"])
-        accent = char_info["color_rgb"]
-        pill_label = f"♫ {spk}" if active_line.get("section") else spk
-        pill_w = 198 if active_line.get("section") else 186
+    spk = active_line.get("speaker", "JAX")
+    pill_rgb = SUBTITLE_PILL_RGB.get(spk, SUBTITLE_PILL_RGB["JAX"])
 
-    # Find currently spoken word index
+    # Locate currently spoken word index using real aligned word timestamps
     cur_idx = 0
     for idx, w in enumerate(words):
         if w["start"] <= t_sec <= w["end"]:
@@ -287,63 +403,114 @@ def _draw_kinetic_subtitles(
         elif t_sec > w["end"]:
             cur_idx = idx
 
-    # Chunk words into punchy 4-word kinetic pages
-    chunk_size = 4
-    page = cur_idx // chunk_size
-    chunk = words[page * chunk_size : (page + 1) * chunk_size]
+    phrases = _group_words_into_phrases(words)
+    if not phrases:
+        return
 
-    d = ImageDraw.Draw(canvas, "RGBA")
+    active_phrase = phrases[-1]
+    for ph in phrases:
+        if any(gi == cur_idx for gi, _ in ph):
+            active_phrase = ph
+            break
 
-    # Speaker name pill right above subtitles (safe zone: y ~ 1300-1520, well above YT bottom UI!)
-    pill_y = 1310
-    pill_h = 48
-    d.rounded_rectangle(
-        [W // 2 - pill_w // 2, pill_y - pill_h // 2, W // 2 + pill_w // 2, pill_y + pill_h // 2],
-        radius=24,
-        fill=(14, 14, 22, 235),
-        outline=(*accent, 255),
-        width=4,
-    )
-    d.text((W // 2, pill_y), pill_label, font=font_badge, fill=accent, anchor="mm")
+    # Smooth 85ms cubic ease-out phrase entrance (gentle 14px upward float + opacity fade)
+    phrase_start = float(active_phrase[0][1]["start"])
+    p_prog = max(0.0, min(1.0, (t_sec - phrase_start) / 0.085))
+    p_ease = 1.0 - (1.0 - p_prog) ** 3
+    glide_y = int(round((1.0 - p_ease) * 14.0))
+    alpha_scale = 0.25 + 0.75 * p_ease
 
-    # Measure total width of the 4-word kinetic line (split into 2 rows if wide)
-    def render_row(row_words: List[Tuple[int, Dict[str, Any]]], y_center: int) -> None:
-        widths = []
-        for global_i, w_obj in row_words:
-            txt = w_obj["word"].upper()
-            fnt = font_sub_pop if global_i == cur_idx else font_sub
-            bbox = d.textbbox((0, 0), txt, font=fnt, stroke_width=8)
-            widths.append(bbox[2] - bbox[0])
-        gap = 22
-        total_w = sum(widths) + gap * max(0, len(widths) - 1)
-        x_cursor = (W - total_w) // 2
+    # Render captions cleanly into a compact cropped strip (y: 1275..1565) for ultra-fast feathered shadow blur!
+    strip_y0 = 1275
+    strip_h = 290
+    shadow_layer = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
+    fg_layer = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow_layer)
+    fd = ImageDraw.Draw(fg_layer)
 
-        for (global_i, w_obj), ww in zip(row_words, widths):
-            txt = w_obj["word"].upper()
-            is_active = global_i == cur_idx
-            fnt = font_sub_pop if is_active else font_sub
-            fill = accent if is_active else (255, 255, 255)
-            y_off = -8 if is_active else 0
-            # Subtle black backing shadow
-            _draw_outlined_text(
-                d,
-                (x_cursor + ww // 2, y_center + y_off),
-                txt,
-                fnt,
-                fill=fill,
-                outline=(8, 8, 12),
-                stroke=9 if is_active else 7,
-                anchor="mm",
-            )
-            x_cursor += ww + gap
+    base_size = getattr(font_sub, "size", 58)
+    space_w = fd.textlength(" ", font=font_sub) * 1.48
+    rows = _split_phrase_into_rows(active_phrase, fd, font_sub, space_w, max_row_w=830.0)
 
-    indexed_chunk = [(page * chunk_size + j, w) for j, w in enumerate(chunk)]
-    if len(indexed_chunk) <= 2:
-        render_row(indexed_chunk, 1415)
+    if len(rows) == 1:
+        row_ys = [1418 - strip_y0 + glide_y]
     else:
-        mid = (len(indexed_chunk) + 1) // 2
-        render_row(indexed_chunk[:mid], 1395)
-        render_row(indexed_chunk[mid:], 1485)
+        row_ys = [1378 - strip_y0 + glide_y, 1462 - strip_y0 + glide_y]
+
+    outline_alpha = int(round(238 * alpha_scale))
+    shadow_alpha = int(round(165 * alpha_scale))
+
+    for row_words, y_center in zip(rows, row_ys):
+        # Measure every word strictly with base font so words NEVER jitter horizontally when highlight moves!
+        word_widths = [fd.textlength(str(w_obj["word"]), font=font_sub) for _, w_obj in row_words]
+        total_w = sum(word_widths) + space_w * max(0, len(word_widths) - 1)
+        x_cursor = (W - total_w) * 0.5
+
+        for (global_i, w_obj), ww in zip(row_words, word_widths):
+            txt = str(w_obj["word"])
+            cx = x_cursor + ww * 0.5
+            is_active = global_i == cur_idx
+
+            if is_active:
+                # Smooth 110ms damped micro-pop (1.00 -> 1.08 -> 1.035)
+                w_age = max(0.0, t_sec - float(w_obj["start"]))
+                if w_age < 0.045:
+                    pop = 1.0 + 0.08 * (w_age / 0.045)
+                elif w_age < 0.115:
+                    pop = 1.08 - 0.045 * ((w_age - 0.045) / 0.070)
+                else:
+                    pop = 1.035
+                pop_sz = int(round(base_size * pop))
+                fnt = _load_font(pop_sz, bold=True)
+                y_off = -3
+
+                # Subtle translucent rounded highlight backdrop behind ONLY the active word
+                tb = fd.textbbox((cx, y_center + y_off), txt, font=fnt, anchor="mm")
+                pad_x, pad_y = 10, 7
+                pill_rect = [tb[0] - pad_x, tb[1] - pad_y, tb[2] + pad_x, tb[3] + pad_y]
+                sd.rounded_rectangle(
+                    [pill_rect[0], pill_rect[1] + 5, pill_rect[2], pill_rect[3] + 5],
+                    radius=18,
+                    fill=(0, 0, 0, int(round(115 * alpha_scale))),
+                )
+                fd.rounded_rectangle(
+                    pill_rect,
+                    radius=18,
+                    fill=(*pill_rgb, int(round(212 * alpha_scale))),
+                )
+                txt_fill = (255, 255, 255, int(round(255 * alpha_scale)))
+            else:
+                fnt = font_sub
+                y_off = 0
+                # Soft subtle contrast distinction: crisp white for active/upcoming, gentle warm ivory for spoken
+                a_txt = int(round((232 if global_i < cur_idx else 255) * alpha_scale))
+                txt_fill = (245, 247, 252, a_txt)
+
+            # Soft feathered drop shadow behind text
+            sd.text(
+                (cx, y_center + y_off + 5),
+                txt,
+                font=fnt,
+                fill=(0, 0, 0, shadow_alpha),
+                anchor="mm",
+                stroke_width=3,
+                stroke_fill=(0, 0, 0, shadow_alpha),
+            )
+            # Crisp thin 3px dark outline + clean modern Rubik fill (NO clunky 9px black wall!)
+            fd.text(
+                (cx, y_center + y_off),
+                txt,
+                font=fnt,
+                fill=txt_fill,
+                anchor="mm",
+                stroke_width=3,
+                stroke_fill=(10, 11, 18, outline_alpha),
+            )
+            x_cursor += ww + space_w
+
+    shadow_blurred = shadow_layer.filter(ImageFilter.GaussianBlur(radius=4.5))
+    canvas.alpha_composite(shadow_blurred, dest=(0, strip_y0))
+    canvas.alpha_composite(fg_layer, dest=(0, strip_y0))
 
 
 def _draw_concert_stage_fx(
@@ -387,6 +554,43 @@ def _draw_concert_stage_fx(
     stage.alpha_composite(overlay)
 
 
+def _draw_vector_music_note(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    color_rgb: Tuple[int, int, int],
+    beamed: bool = True,
+) -> None:
+    """Draw a crisp cel-shaded vector musical note (100% immune to font missing-glyph tofu boxes!)."""
+    ink = (12, 12, 18, 255)
+    fill = (*color_rgb, 245)
+    if beamed:
+        # Beamed sixteenth/eighth pair (♫)
+        x1, y1 = cx - 12, cy + 8
+        x2, y2 = cx + 10, cy + 4
+        # Outer dark outlines
+        draw.line([(x1 + 6, y1), (x1 + 6, y1 - 24)], fill=ink, width=7)
+        draw.line([(x2 + 6, y2), (x2 + 6, y2 - 24)], fill=ink, width=7)
+        draw.polygon([(x1 + 3, y1 - 26), (x2 + 9, y2 - 26), (x2 + 9, y2 - 17), (x1 + 3, y1 - 17)], fill=ink)
+        draw.ellipse([x1 - 10, y1 - 7, x1 + 10, y1 + 8], fill=ink)
+        draw.ellipse([x2 - 10, y2 - 7, x2 + 10, y2 + 8], fill=ink)
+        # Bright color fill
+        draw.line([(x1 + 6, y1), (x1 + 6, y1 - 23)], fill=fill, width=3)
+        draw.line([(x2 + 6, y2), (x2 + 6, y2 - 23)], fill=fill, width=3)
+        draw.polygon([(x1 + 5, y1 - 24), (x2 + 7, y2 - 24), (x2 + 7, y2 - 19), (x1 + 5, y1 - 19)], fill=fill)
+        draw.ellipse([x1 - 7, y1 - 5, x1 + 8, y1 + 6], fill=fill)
+        draw.ellipse([x2 - 7, y2 - 5, x2 + 8, y2 + 6], fill=fill)
+    else:
+        # Single eighth note (♪)
+        x1, y1 = cx - 4, cy + 8
+        draw.line([(x1 + 6, y1), (x1 + 6, y1 - 26)], fill=ink, width=7)
+        draw.line([(x1 + 6, y1 - 25), (x1 + 18, y1 - 17)], fill=ink, width=8)
+        draw.ellipse([x1 - 10, y1 - 7, x1 + 10, y1 + 8], fill=ink)
+        draw.line([(x1 + 6, y1), (x1 + 6, y1 - 25)], fill=fill, width=3)
+        draw.line([(x1 + 6, y1 - 24), (x1 + 16, y1 - 17)], fill=fill, width=4)
+        draw.ellipse([x1 - 7, y1 - 5, x1 + 8, y1 + 6], fill=fill)
+
+
 def _draw_hud_overlay(
     canvas: Image.Image,
     title: str,
@@ -400,29 +604,43 @@ def _draw_hud_overlay(
     """Subtle top-left COUCH ROT channel stamp, right mode badge, cold-open hook banner, and progress bar."""
     d = ImageDraw.Draw(canvas, "RGBA")
 
-    # Channel pill top-left
-    d.rounded_rectangle([42, 72, 295, 126], radius=16, fill=(14, 14, 24, 210), outline=(255, 176, 32, 220), width=3)
-    d.ellipse([60, 89, 80, 109], fill=(255, 59, 92, 255))
-    d.text((92, 99), "COUCH ROT", font=font_brand, fill=(255, 255, 255, 245), anchor="lm")
+    # Subtle modern frosted top-left COUCH ROT pill
+    d.rounded_rectangle([42, 74, 286, 124], radius=25, fill=(12, 14, 22, 175), outline=(255, 255, 255, 42), width=2)
+    d.ellipse([60, 90, 78, 108], fill=(255, 59, 92, 245))
+    d.text((90, 99), "COUCH ROT", font=font_brand, fill=(255, 255, 255, 242), anchor="lm")
 
-    # Right pill (03:14 AM for couch OR LIVE GIG badge for band songs!)
-    rw = max(210, 42 + len(right_badge_text) * 16)
+    # Subtle frosted right pill (03:14 AM for couch OR LIVE GIG badge for band songs)
+    r_tw = d.textlength(right_badge_text, font=font_brand)
+    rw = max(176, int(r_tw + 46))
     rx0 = 1038 - rw
-    d.rounded_rectangle([rx0, 72, 1038, 126], radius=16, fill=(14, 14, 24, 215), outline=(*right_badge_rgb, 210), width=3)
+    d.rounded_rectangle([rx0, 74, 1038, 124], radius=25, fill=(12, 14, 22, 175), outline=(*right_badge_rgb, 115), width=2)
     d.text(((rx0 + 1038) // 2, 99), right_badge_text, font=font_brand, fill=(*right_badge_rgb, 245), anchor="mm")
 
-    # Opening hook banner (visible 0.0s to 2.4s to grab scrollers immediately)
+    # Opening hook banner (visible 0.0s to 2.4s in sleek modern Rubik typography)
     if t_sec < 2.4:
         alpha = int(255 * min(1.0, (2.4 - t_sec) / 0.4))
-        clean_title = title.replace("#shorts", "").replace("#darkhumor", "").strip()[:52].upper()
-        # Auto-fit font size so title never clips off the banner
-        hook_f = font_hook if len(clean_title) <= 32 else _load_font(31, bold=True)
-        d.rounded_rectangle([65, 165, 1015, 245], radius=18, fill=(15, 15, 24, int(alpha * 0.88)), outline=(251, 113, 133, alpha), width=4)
-        _draw_outlined_text(d, (W // 2, 205), clean_title, hook_f, (255, 255, 255), stroke=4)
+        clean_title = title.replace("#shorts", "").replace("#darkhumor", "").strip()[:52]
+        hook_f = font_hook if len(clean_title) <= 32 else _load_font(30, bold=True)
+        d.rounded_rectangle(
+            [72, 162, 1008, 236],
+            radius=20,
+            fill=(12, 14, 22, int(alpha * 0.78)),
+            outline=(255, 255, 255, int(alpha * 0.28)),
+            width=2,
+        )
+        d.text(
+            (W // 2, 199),
+            clean_title,
+            font=hook_f,
+            fill=(255, 255, 255, alpha),
+            anchor="mm",
+            stroke_width=3,
+            stroke_fill=(10, 11, 18, alpha),
+        )
 
-    # Sleek top retention progress bar
+    # Sleek minimalist top progress bar
     prog = min(1.0, max(0.0, t_sec / max(0.1, total_dur)))
-    d.rectangle([0, 0, int(W * prog), 10], fill=(251, 113, 133, 240))
+    d.rectangle([0, 0, int(W * prog), 6], fill=(251, 113, 133, 225))
 
 
 def render_short_video(
@@ -500,11 +718,13 @@ def render_short_video(
     sprites_blink_dim: Dict[str, Image.Image] = {}
     sprites_dropped_bright: Dict[str, Image.Image] = {}
     sprites_dropped_blink: Dict[str, Image.Image] = {}
+    dim_factor = 0.86 if is_band_gig else 0.80
     for k in CAST:
         ea = char_rig[k].get("eye_anchor")
         s_rgb = tuple(char_rig[k]["skin_rgb"])
+        dim_skin = tuple(int(c * dim_factor) for c in s_rgb)
         sprites_blink_bright[k] = _draw_cartoon_blink(sprites_bright[k], ea, s_rgb) if ea else sprites_bright[k]
-        sprites_blink_dim[k] = _draw_cartoon_blink(sprites_dim[k], ea, s_rgb) if ea else sprites_dim[k]
+        sprites_blink_dim[k] = _draw_cartoon_blink(sprites_dim[k], ea, dim_skin) if ea else sprites_dim[k]
         if is_band_gig and k in {"JAX", "ZOE"}:
             couch_sp = Image.open(rig_meta[k]["sprite_path"]).convert("RGBA")
             dropped_sp = build_instrumentless_band_sprite(sprites_bright[k], couch_sp, k)
@@ -576,14 +796,14 @@ def render_short_video(
         is_band_gig=is_band_gig,
     )
 
-    # Fonts
-    font_sub = _load_font(62, bold=True)
-    font_sub_pop = _load_font(74, bold=True)
-    font_badge = _load_font(28, bold=True)
-    font_cutaway = _load_font(44, bold=True)
-    font_brand = _load_font(28, bold=True)
-    font_hook = _load_font(38, bold=True)
-    font_fx = _load_font(40, bold=True)
+    # Fonts (modern rounded-geometric Rubik typography)
+    font_sub = _load_font(58, bold=True)
+    font_sub_pop = _load_font(62, bold=True)
+    font_badge = _load_font(26, bold=False)
+    font_cutaway = _load_font(40, bold=True)
+    font_brand = _load_font(25, bold=False)
+    font_hook = _load_font(34, bold=True)
+    font_fx = _load_font(38, bold=True)
 
     # Damped spring camera director state: (pos, vel)
     cam_zoom, cam_vz = 1.0, 0.0
@@ -740,7 +960,9 @@ def render_short_video(
                 meta = char_rig[spk]
                 r_key = rig_keys[spk]
                 m_scale = float(meta.get("mouth_scale", 1.0))
-                skin_rgb = tuple(meta["skin_rgb"])
+                # Match skin_rgb brightness strictly to dimmed listener sprite so Milo/friends NEVER get bright chin blotches!
+                skin_mult = 1.0 if (is_speaking or arm_st.get("instrument_dropped")) else dim_factor
+                skin_rgb = tuple(int(c * skin_mult) for c in meta["skin_rgb"])
 
                 # 1. 6-Viseme Phoneme Lip-Sync + Active Listener Smirk/Gasp Micro-Expressions
                 mx = int(base_sp.width * meta["mouth_frac"][0])
@@ -815,20 +1037,17 @@ def render_short_video(
                     layer_pass="fore",
                 )
 
-                # Floating musical notes above active singers during Band Gigs!
+                # Floating vector musical notes above active singers during Band Gigs (zero tofu glyph boxes!)
                 if is_band_gig and is_speaking and amp > 0.12:
                     nd = ImageDraw.Draw(stage, "RGBA")
-                    note_f = _load_font(42, bold=True)
                     note_dy = (f * 4 + cx) % 44
-                    note_txt = "♫" if (f // 8 + cx) % 2 == 0 else "♪"
                     lean_off = int(pose["lean_x"])
-                    _draw_outlined_text(
+                    _draw_vector_music_note(
                         nd,
-                        (cx + lean_off + int(math.sin(f * 0.25 + cx) * 45), py + 44 - note_dy),
-                        note_txt,
-                        note_f,
+                        cx + lean_off + int(math.sin(f * 0.25 + cx) * 42),
+                        py + 36 - note_dy,
                         CAST[spk]["color_rgb"],
-                        stroke=4,
+                        beamed=((f // 8 + cx) % 2 == 0),
                     )
 
                 if is_speaking and not is_band_gig and active_emo in {"angry", "shocked", "laughing", "unhinged", "smug"}:
@@ -878,9 +1097,9 @@ def render_short_video(
             # Kinetic word-by-word captions
             _draw_kinetic_subtitles(frame, active_line, t_sec, font_sub, font_sub_pop, font_badge)
 
-            # Top channel HUD & cold-open hook title
+            # Top channel HUD & cold-open hook title (pure Latin ASCII labels — zero missing-glyph boxes!)
             if is_band_gig:
-                gig_tag = {"punk_garage": "♫ PUNK GIG", "synth_club": "♫ SYNTH GIG", "rooftop_cypher": "♫ ROOFTOP GIG"}.get(gig_style, "♫ LIVE GIG")
+                gig_tag = {"punk_garage": "LIVE - PUNK GIG", "synth_club": "LIVE - SYNTH GIG", "rooftop_cypher": "LIVE - ROOFTOP GIG"}.get(gig_style, "LIVE GIG")
                 _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook, gig_tag, gig_cfg["stage_tint"])
             else:
                 _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook)

@@ -12,7 +12,7 @@ import os
 import re
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -157,14 +157,14 @@ def _load_wav_mono_16k(audio_wav: Path) -> np.ndarray:
 
 
 def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], is_singing: bool) -> Dict[str, Any]:
-    """Run local Faster-Whisper ASR on the mixed WAV to verify a listener can clearly understand the words."""
+    """Run local Faster-Whisper ASR with real millisecond word timestamps on the mixed WAV."""
     model = _get_whisper_model()
     expected_humanized = " ".join(
         humanize_spoken_text(ln["text"], is_singing=is_singing) for ln in expected_lines
     )
     exp_tokens = _normalize_tokens(expected_humanized)
     if not model or not audio_wav.exists() or not exp_tokens:
-        return {"available": False, "clarity_pct": 88.0, "transcript": ""}
+        return {"available": False, "clarity_pct": 88.0, "transcript": "", "whisper_words": []}
 
     try:
         pcm_16k = _load_wav_mono_16k(audio_wav)
@@ -173,11 +173,27 @@ def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], 
             language="en",
             beam_size=2,
             vad_filter=False,
+            word_timestamps=True,
         )
-        transcript = " ".join(seg.text for seg in segments).strip()
+        seg_texts: List[str] = []
+        whisper_words: List[Dict[str, Any]] = []
+        for seg in segments:
+            seg_texts.append(seg.text)
+            for wd in (seg.words or []):
+                w_txt = str(wd.word or "").strip()
+                if w_txt:
+                    whisper_words.append(
+                        {
+                            "word": w_txt,
+                            "norm": re.sub(r"[^a-z0-9]", "", w_txt.lower()),
+                            "start": round(float(wd.start), 4),
+                            "end": round(float(wd.end), 4),
+                        }
+                    )
+        transcript = " ".join(seg_texts).strip()
         hyp_tokens = _normalize_tokens(transcript)
         if not hyp_tokens:
-            return {"available": True, "clarity_pct": 0.0, "transcript": ""}
+            return {"available": True, "clarity_pct": 0.0, "transcript": "", "whisper_words": whisper_words}
 
         # Word-level sequence similarity (autojunk=False avoids Python >=200-char autojunk bug!) + phonetic fuzzy recall
         seq_ratio = difflib.SequenceMatcher(None, exp_tokens, hyp_tokens, autojunk=False).ratio()
@@ -203,9 +219,157 @@ def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], 
             min(100.0, (0.25 * seq_ratio + 0.35 * phon_stream_ratio + 0.40 * word_recall) * 104.0),
             1,
         )
-        return {"available": True, "clarity_pct": clarity_pct, "transcript": transcript[:320]}
+        return {
+            "available": True,
+            "clarity_pct": clarity_pct,
+            "transcript": transcript[:320],
+            "whisper_words": whisper_words,
+        }
     except Exception:
-        return {"available": False, "clarity_pct": 88.0, "transcript": ""}
+        return {"available": False, "clarity_pct": 88.0, "transcript": "", "whisper_words": []}
+
+
+def align_real_word_timestamps(
+    placed_lines: List[Dict[str, Any]],
+    whisper_words: List[Dict[str, Any]],
+) -> None:
+    """
+    Align Whisper's millisecond-accurate spoken word timestamps back onto each placed line's
+    original display words in-place! Any unmatched/expanded token interpolates cleanly between
+    its nearest anchored neighbors so captions lock to the exact spoken frame (±33ms).
+    """
+    if not placed_lines or not whisper_words:
+        return
+
+    for ln in placed_lines:
+        l_start = float(ln.get("start", 0.0))
+        l_end = float(ln.get("end", l_start + 0.5))
+        disp_words = [w for w in str(ln.get("text", "")).split() if w]
+        if not disp_words:
+            continue
+
+        # Gather Whisper words falling inside this line's time window (with gentle 140ms bleed tolerance)
+        cand_w = [
+            w for w in whisper_words
+            if ((w["start"] + w["end"]) * 0.5) >= (l_start - 0.14)
+            and ((w["start"] + w["end"]) * 0.5) <= (l_end + 0.14)
+        ]
+        if not cand_w:
+            continue
+
+        disp_norms = [re.sub(r"[^a-z0-9]", "", dw.lower()) for dw in disp_words]
+        cand_norms = [w["norm"] for w in cand_w]
+
+        # Monotonic matching via SequenceMatcher + local fuzzy recovery
+        anchors: Dict[int, Tuple[float, float]] = {}
+        sm = difflib.SequenceMatcher(None, disp_norms, cand_norms, autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    cw = cand_w[j1 + k]
+                    anchors[i1 + k] = (max(l_start, cw["start"]), min(l_end, cw["end"]))
+            elif tag == "replace":
+                # Fuzzy-match similar tokens inside replace blocks (e.g. "$40" -> "40", "Skorpse" -> "scorps")
+                sub_d = i2 - i1
+                sub_c = j2 - j1
+                if sub_d == 1 and sub_c >= 1:
+                    s_t = max(l_start, cand_w[j1]["start"])
+                    e_t = min(l_end, cand_w[j2 - 1]["end"])
+                    if e_t > s_t:
+                        anchors[i1] = (s_t, e_t)
+                elif sub_d == sub_c:
+                    for k in range(sub_d):
+                        cw = cand_w[j1 + k]
+                        anchors[i1 + k] = (max(l_start, cw["start"]), min(l_end, cw["end"]))
+                else:
+                    # Try best monotonic fuzzy match for each display word in the block
+                    c_ptr = j1
+                    for di in range(i1, i2):
+                        dn = disp_norms[di]
+                        best_j = -1
+                        best_r = 0.55
+                        for cj in range(c_ptr, j2):
+                            r = difflib.SequenceMatcher(None, dn, cand_norms[cj], autojunk=False).ratio()
+                            if r > best_r:
+                                best_r = r
+                                best_j = cj
+                        if best_j >= 0:
+                            cw = cand_w[best_j]
+                            anchors[di] = (max(l_start, cw["start"]), min(l_end, cw["end"]))
+                            c_ptr = best_j + 1
+
+        if not anchors:
+            continue
+
+        # Fill all words monotonically, interpolating gaps cleanly by character weight
+        n = len(disp_words)
+        aligned: List[Dict[str, Any]] = []
+        i = 0
+        while i < n:
+            if i in anchors:
+                s_t, e_t = anchors[i]
+                aligned.append({"word": disp_words[i], "start": s_t, "end": max(s_t + 0.05, e_t)})
+                i += 1
+            else:
+                j = i
+                while j < n and j not in anchors:
+                    j += 1
+                gap_start = aligned[-1]["end"] if aligned else l_start
+                gap_end = anchors[j][0] if j < n else l_end
+                if gap_end <= gap_start + 0.04:
+                    gap_end = min(l_end, gap_start + 0.14 * (j - i))
+                wts = [max(1.5, float(len(disp_norms[k]) or 2) ** 0.85) for k in range(i, j)]
+                tot_w = sum(wts) or 1.0
+                cur_t = gap_start
+                for k, wt in zip(range(i, j), wts):
+                    wd = (gap_end - gap_start) * (wt / tot_w)
+                    aligned.append({"word": disp_words[k], "start": cur_t, "end": cur_t + max(0.04, wd)})
+                    cur_t += wd
+                i = j
+
+        # Enforce strict monotonic non-overlapping bounds inside [l_start, l_end]
+        for idx_w, w_item in enumerate(aligned):
+            w_item["start"] = round(max(l_start, min(l_end - 0.04, w_item["start"])), 4)
+            if idx_w > 0 and w_item["start"] < aligned[idx_w - 1]["end"]:
+                mid_t = round((aligned[idx_w - 1]["end"] + w_item["start"]) * 0.5, 4)
+                aligned[idx_w - 1]["end"] = max(aligned[idx_w - 1]["start"] + 0.03, mid_t)
+                w_item["start"] = aligned[idx_w - 1]["end"]
+            w_item["end"] = round(max(w_item["start"] + 0.04, min(l_end, w_item["end"])), 4)
+        aligned[-1]["end"] = round(max(aligned[-1]["start"] + 0.04, l_end), 4)
+        ln["words"] = aligned
+
+
+def extract_and_align_word_timestamps(audio_wav: Path, placed_lines: List[Dict[str, Any]]) -> bool:
+    """Standalone fast Whisper word-timestamp alignment helper (used if QA gate is skipped)."""
+    model = _get_whisper_model()
+    if not model or not audio_wav.exists() or not placed_lines:
+        return False
+    try:
+        pcm_16k = _load_wav_mono_16k(audio_wav)
+        segments, _ = model.transcribe(
+            pcm_16k,
+            language="en",
+            beam_size=1,
+            vad_filter=False,
+            word_timestamps=True,
+        )
+        whisper_words: List[Dict[str, Any]] = []
+        for seg in segments:
+            for wd in (seg.words or []):
+                w_txt = str(wd.word or "").strip()
+                if w_txt:
+                    whisper_words.append(
+                        {
+                            "word": w_txt,
+                            "norm": re.sub(r"[^a-z0-9]", "", w_txt.lower()),
+                            "start": round(float(wd.start), 4),
+                            "end": round(float(wd.end), 4),
+                        }
+                    )
+        align_real_word_timestamps(placed_lines, whisper_words)
+        return bool(whisper_words)
+    except Exception:
+        return False
 
 
 def evaluate_audio_human_quality(
@@ -344,9 +508,11 @@ def evaluate_audio_human_quality(
     human_prosody_score = round(max(0.0, min(100.0, prosody_score)), 1)
 
     # -------------------------------------------------------------------------
-    # GATE 5: WHISPER ASR WORD-INTELLIGIBILITY VERIFICATION
+    # GATE 5: WHISPER ASR WORD-INTELLIGIBILITY + REAL WORD-TIMESTAMP SYNC
     # -------------------------------------------------------------------------
     asr = _measure_asr_clarity(audio_wav, placed_lines, is_singing=is_band_gig)
+    if asr.get("whisper_words"):
+        align_real_word_timestamps(placed_lines, asr["whisper_words"])
     intelligibility_score = float(asr["clarity_pct"])
     min_clarity = 72.0 if is_band_gig else 80.0
     if asr["available"] and intelligibility_score < min_clarity:

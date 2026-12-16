@@ -53,7 +53,7 @@ class Settings:
     openai_compat_api_key: str = os.getenv("OPENAI_COMPAT_API_KEY", "")
     openai_compat_model: str = os.getenv("OPENAI_COMPAT_MODEL", "")
 
-    tts_engine: str = os.getenv("TTS_ENGINE", "edge_hd")
+    tts_engine: str = os.getenv("TTS_ENGINE", "pocket_tts")
     publish_mode: str = os.getenv("PUBLISH_MODE", "staging")
     schedule_slots: List[str] = None  # type: ignore[assignment]
     timezone: str = os.getenv("TIMEZONE", "local")
@@ -138,6 +138,9 @@ CAST: Dict[str, Dict] = {
         "name": "Jax",
         "archetype": "The Confident Sociopath / Chaos Instigator",
         "age": 22,
+        "voice_pocket": "marius",
+        "pocket_temp": 0.60,
+        "pocket_pace": 0.99,
         "voice_kokoro": "am_puck",
         "kokoro_lang": "en-us",
         "kokoro_speed": 1.10,
@@ -162,6 +165,9 @@ CAST: Dict[str, Dict] = {
         "name": "Milo",
         "archetype": "The Overeducated Nihilist / Deadpan Brain",
         "age": 23,
+        "voice_pocket": "charles",
+        "pocket_temp": 0.45,
+        "pocket_pace": 0.98,
         "voice_kokoro": "bm_fable",
         "kokoro_lang": "en-gb",
         "kokoro_speed": 1.06,
@@ -186,6 +192,9 @@ CAST: Dict[str, Dict] = {
         "name": "Zoe",
         "archetype": "The Unfiltered Menace / Knockout Escalator",
         "age": 21,
+        "voice_pocket": "cosette",
+        "pocket_temp": 0.56,
+        "pocket_pace": 0.99,
         "voice_kokoro": "af_bella",
         "kokoro_lang": "en-us",
         "kokoro_speed": 1.08,

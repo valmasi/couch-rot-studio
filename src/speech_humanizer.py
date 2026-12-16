@@ -29,6 +29,10 @@ PRONUNCIATION_MAP = [
     (r"\bJPEG\b", "jay-peg"),
     (r"\bwifi\b", "why-fye"),
     (r"\bWi-Fi\b", "why-fye"),
+    (r"\bChatGPT\b", "Chat G.P.T."),
+    (r"\bTikTok\b", "Tick Tock"),
+    (r"\bTrader Joe'?s\b", "Trader Joe's"),
+    (r"\bMcDonald'?s\b", "McDonald's"),
 ]
 
 # Stiff formal phrases -> natural spoken contractions so 20-something friends sound human
@@ -79,29 +83,28 @@ def humanize_spoken_text(text: str, emotion: str = "neutral", is_singing: bool =
     for pat, repl in PRONUNCIATION_MAP:
         s = re.sub(pat, repl, s, flags=re.IGNORECASE if pat.lower() == r"\bwifi\b" else 0)
 
-    # 4. Preserve ALL-CAPS emphasis words for expressive neural actors (only normalize weird >10-char blocks)
-    def _preserve_expressive_caps(m: re.Match) -> str:
+    # 4. Normalize shouting ALL-CAPS blocks to natural sentence-case so neural actors inflect organically
+    def _normalize_caps(m: re.Match) -> str:
         w = m.group(0)
-        if w in {"A.I.", "A.M.", "P.M.", "L.A.", "C.E.O.", "N.P.C.", "WHY", "STILL", "WORSE", "ZERO", "NEVER", "NOT", "ALL", "WAIT"}:
+        if w in {"A.I.", "A.M.", "P.M.", "L.A.", "C.E.O.", "N.P.C."}:
             return w
-        if len(w) <= 8 and emotion in {"angry", "shocked", "unhinged", "laughing"}:
-            return w
-        return w.capitalize()
+        return w.lower() if m.start() > 0 else w.capitalize()
 
-    s = re.sub(r"\b[A-Z]{4,}\b", _preserve_expressive_caps, s)
+    s = re.sub(r"\b[A-Z]{4,}\b", _normalize_caps, s)
 
-    # 5. Shape em-dashes and expressive pauses without flattening exclamation energy!
-    s = s.replace("—", " — ")
+    # 5. Shape em-dashes and expressive pauses cleanly for natural human breath cadence
+    s = s.replace("—", ", ")
     s = re.sub(r"\s*\.\.\.\s*", "... ", s)
 
-    # 6. Natural human energy cues (conversational breath commas + genuine chuckle lead-in on laughing lines)
+    # 6. Natural human breath commas (no fake forced "Haha," prefix — real neural cadence + room laugh!)
     if not is_singing:
         s = re.sub(r"^(Honestly|Statistically|Realistically|Wait|Hold on|Bro|Listen|Look|See)\s+(?=[a-zA-Z])", r"\1, ", s)
-        low_s = s.lower()
-        if emotion == "laughing" and not low_s.startswith(("ha", "lol", "oh ", "okay", "bro", "wait")):
-            s = f"Haha, {s[0].lower()}{s[1:]}" if len(s) > 2 and not s.startswith(("I ", "I'")) else f"Haha, {s}"
-        elif emotion in {"unhinged", "angry"} and not s.endswith(("!", "?")):
+        if emotion in {"unhinged", "angry"} and not s.endswith(("!", "?")):
             s = s.rstrip(".") + "!"
+    else:
+        # Keep lyric punctuation energetic so flow-matching delivery punches rhythmically
+        if not s.endswith(("!", "?", ".")):
+            s = s + "!"
 
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s

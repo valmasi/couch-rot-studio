@@ -25,7 +25,7 @@ from .audience_engine import build_audience_laugh_bed
 from .config import CAST
 from .sfx_engine import SR, synth_sfx
 from .tts_engine import synthesize_character_line, synthesize_lines_batch
-from .voice_quality_gate import evaluate_audio_human_quality
+from .voice_quality_gate import evaluate_audio_human_quality, extract_and_align_word_timestamps
 
 # =============================================================================
 # 3 UNIQUE BAND GIG SETS & GROOVY, INTELLIGIBLE MUSICAL TEMPOS
@@ -448,8 +448,8 @@ def build_band_gig_audio_track(
         spk = str(ln["speaker"]).upper()
         is_chorus = ln.get("section") == "chorus" or spk == "ALL"
         natural_dur = len(pcm) / SR
-        # Pick 2 to 4 bars so natural_dur fits comfortably inside 88% of the bar span without rushing!
-        needed_bars = max(2, int(math.ceil((natural_dur / 0.88) / bar_sec)))
+        # Pick 2 to 4 bars so natural_dur fits tightly on the beat pocket without awkward dead air!
+        needed_bars = max(2, int(math.ceil((natural_dur / 0.91) / bar_sec)))
         bars = min(4, needed_bars)
         start_bar = bar_cursor
         for _ in range(bars):
@@ -590,7 +590,7 @@ def build_band_gig_audio_track(
         beat_phase = (t_sec % beat_sec) / beat_sec
         beat_pulse.append(round(math.exp(-beat_phase * 4.6), 3))
 
-    primary_engine = raw_vocals[0][2] if raw_vocals else "edge-multilingual-hd"
+    primary_engine = raw_vocals[0][2] if raw_vocals else "pocket-tts-neural"
     backing_mono = 0.5 * (carved_L + carved_R + aud_L + aud_R)
 
     voice_quality: Optional[Dict[str, Any]] = None
@@ -604,6 +604,8 @@ def build_band_gig_audio_track(
             is_band_gig=True,
             voice_engine_used=primary_engine,
         )
+    else:
+        extract_and_align_word_timestamps(output_wav, placed_lines)
 
     return {
         "audio_path": str(output_wav),
