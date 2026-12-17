@@ -238,30 +238,40 @@ class LLMRouter:
         operation: str,
         temperature: float,
     ) -> Tuple[Optional[Any], str]:
-        """Zero-cost ($0.00), zero-API-key cloud OpenAI-compatible JSON writers' room with polite burst pacing & 429 retry."""
+        """Zero-cost ($0.00), zero-API-key cloud OpenAI-compatible JSON writers' room with smart 45s rate-limit awareness."""
         global _LAST_FREE_LLM_TS
-        min_gap = 4.2
-        elapsed = time.time() - _LAST_FREE_LLM_TS
-        if elapsed < min_gap:
-            time.sleep(min_gap - elapsed)
+        # Pollinations Classic free tier allows 1 reply per ~45s per IP; avoid pointless 402 spam!
+        now = time.time()
+        if _LAST_FREE_LLM_TS > 0 and (now - _LAST_FREE_LLM_TS) < 46.0:
+            # Only wait if we're close (<12s left); otherwise return cleanly so 1-call bundle or seed vault runs instantly
+            wait_needed = 46.0 - (now - _LAST_FREE_LLM_TS)
+            if wait_needed <= 12.0:
+                time.sleep(wait_needed)
+            else:
+                return None, "free_rate_limited"
 
-        for attempt in range(3):
-            payload = {
-                "model": "openai",
+        for attempt in range(2):
+            payload: Dict[str, Any] = {
+                "model": "openai-fast",
                 "seed": random.randint(1, 999999),
                 "temperature": min(1.0, max(0.2, temperature)),
-                "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
             }
+            if attempt == 0:
+                payload["response_format"] = {"type": "json_object"}
             try:
-                r = httpx.post(POLLINATIONS_OPENAI_URL, json=payload, timeout=45.0, follow_redirects=True)
+                r = httpx.post(POLLINATIONS_OPENAI_URL, json=payload, timeout=75.0, follow_redirects=True)
                 _LAST_FREE_LLM_TS = time.time()
+                if r.status_code in {400, 402}:
+                    return None, "free_unavailable"
                 if r.status_code in {429, 502, 503, 504}:
-                    time.sleep(6.0 * (attempt + 1))
-                    continue
+                    if attempt == 0:
+                        time.sleep(3.0)
+                        continue
+                    return None, "free_unavailable"
                 r.raise_for_status()
                 data = r.json()
                 text = data["choices"][0]["message"]["content"]
@@ -274,8 +284,8 @@ class LLMRouter:
                     return parsed, model_used
             except Exception:
                 _LAST_FREE_LLM_TS = time.time()
-                if attempt < 2:
-                    time.sleep(5.5 * (attempt + 1))
+                if attempt == 0:
+                    time.sleep(4.0)
                     continue
         return None, "free_unavailable"
 

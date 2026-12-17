@@ -92,13 +92,39 @@ class TestCreativeIntegrityAudit(unittest.TestCase):
         self.assertIn(("COUCH_SLAM", "JAX", None), types)
 
     def test_05_seed_banks_are_clean_and_diverse(self) -> None:
-        self.assertGreaterEqual(len(SEED_SCRIPTS), 11)
-        self.assertGreaterEqual(len(SEED_BAND_SONGS), 7)
-        # Ensure we wiped out the repetitive 'overdraft / iced matcha / rent app' crutch spam!
+        self.assertGreaterEqual(len(SEED_SCRIPTS), 24)
+        self.assertGreaterEqual(len(SEED_BAND_SONGS), 12)
+        # Ensure we wiped out repetitive crutches and lazy generic openers/endings!
         all_text = " ".join(l["text"].lower() for s in SEED_SCRIPTS for l in s["lines"])
         self.assertNotIn("iced matcha", all_text)
         self.assertNotIn("overdraft", all_text)
         self.assertNotIn("rent app", all_text)
+        self.assertNotIn("fun biology fact", all_text)
+        self.assertNotIn("say that to my face", all_text)
+
+    def test_06_visual_pattern_interrupts_and_new_sfx_render_cleanly(self) -> None:
+        import numpy as np
+        from PIL import Image
+        from src.sfx_engine import synth_sfx
+        from src.video_renderer import _draw_cutaway_card, _load_font
+
+        for sfx_name in ("notif_ping", "stamp_thud", "riser", "boom", "scratch"):
+            wav = synth_sfx(sfx_name)
+            self.assertGreater(len(wav), 1000)
+            self.assertFalse(bool(np.isnan(wav).any()), f"{sfx_name} produced NaN")
+
+        fnt = _load_font(40, bold=True)
+        for style, txt in [
+            ("phone_notif", "MOM: Why did Jax say you passed??"),
+            ("breaking_news", "BREAKING: MAN LOSES FIGHT TO OTTER"),
+            ("price_receipt", "RECEIPT: SUN GAZING COURSE $79.99"),
+            ("comic_stamp", "ZOE'S LEGAL STATUS: DECEASED"),
+            ("meme_card", "CERTIFIED 3 AM CHAOS"),
+        ]:
+            canvas = Image.new("RGBA", (1080, 1920), (15, 16, 24, 255))
+            _draw_cutaway_card(canvas, txt, 0.25, (251, 113, 133), fnt, style=style, frame_idx=4)
+            arr = np.array(canvas)
+            self.assertGreater(int(np.sum(arr[:, :, 0] > 180)), 500, f"Style {style} did not render visible pixels")
 
 
 if __name__ == "__main__":

@@ -106,6 +106,41 @@ def synth_sfx(name: str) -> np.ndarray:
         chirp = np.sin(2 * np.pi * 4350.0 * t) * pulse * gate * 0.18
         return (chirp * _env(len(t), 0.01, 0.05)).astype(np.float32)
 
+    if name == "notif_ping":
+        # Crisp modern iOS-style two-tone glass notification ping (instant attention hook!)
+        dur = 0.34
+        n = int(SR * dur)
+        t = np.linspace(0, dur, n, dtype=np.float32)
+        out = np.zeros(n, dtype=np.float32)
+        for start_s, f1, f2 in [(0.0, 1174.66, 2349.32), (0.095, 1567.98, 3135.96)]:
+            i0 = int(start_s * SR)
+            lt = np.linspace(0, (n - i0) / SR, n - i0, dtype=np.float32)
+            tone = (np.sin(2 * np.pi * f1 * lt) * 0.65 + np.sin(2 * np.pi * f2 * lt) * 0.25) * np.exp(-lt * 14.5)
+            out[i0:] += tone.astype(np.float32)
+        return (out * 0.52 * _env(n, 0.002, 0.04)).astype(np.float32)
+
+    if name == "stamp_thud":
+        # Heavy comic rubber-stamp / gavel impact thud
+        dur = 0.32
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 165.0 * np.exp(-t * 22.0) + 42.0
+        phase = 2.0 * np.pi * np.cumsum(freq) / SR
+        body = np.sin(phase) * np.exp(-t * 11.0)
+        slap = np.random.randn(len(t)).astype(np.float32) * np.exp(-t * 68.0) * 0.58
+        wave = np.tanh((body * 1.5 + slap) * 1.35) * 0.68
+        return (wave * _env(len(t), 0.001, 0.05)).astype(np.float32)
+
+    if name == "riser":
+        # Tight 0.35s tension pitch-riser leading into a mid-video twist or roast
+        dur = 0.35
+        t = np.linspace(0, dur, int(SR * dur), dtype=np.float32)
+        freq = 220.0 * (2.6 ** (t / dur))
+        phase = 2.0 * np.pi * np.cumsum(freq) / SR
+        noise = np.random.randn(len(t)).astype(np.float32) * 0.14
+        ramp = (t / dur) ** 1.6
+        wave = (np.sin(phase) * 0.42 + noise) * ramp * 0.45
+        return (wave * _env(len(t), 0.01, 0.015)).astype(np.float32)
+
     return np.zeros(1, dtype=np.float32)
 
 

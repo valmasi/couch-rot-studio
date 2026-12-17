@@ -439,8 +439,8 @@ def build_band_gig_audio_track(
         (lead_singer, pcm, eng) for lead_singer, (pcm, eng) in zip(lead_singers, synth_results)
     ]
 
-    # 2. Adaptive musical bar allocation: give every lyric line enough bars so it NEVER rushes!
-    bar_cursor = 1  # 1-bar instrumental intro
+    # 2. Snappy high-retention musical bar allocation (tight 0.5-bar intro -> vocal hook hits by ~1.0s!)
+    bar_cursor = 0.5  # Punchy 2-beat drum intro so Band Gigs hook scrollers immediately!
     chorus_bar_mask: List[bool] = [False]
     line_plans: List[Dict[str, Any]] = []
 
@@ -448,13 +448,13 @@ def build_band_gig_audio_track(
         spk = str(ln["speaker"]).upper()
         is_chorus = ln.get("section") == "chorus" or spk == "ALL"
         natural_dur = len(pcm) / SR
-        # Pick 2 to 4 bars so natural_dur fits tightly on the beat pocket without awkward dead air!
-        needed_bars = max(2, int(math.ceil((natural_dur / 0.91) / bar_sec)))
-        bars = min(4, needed_bars)
+        # Quantize to half-bar pockets (1.5 to 3.0 bars) so songs stay an electric 26-34s with zero dead air!
+        needed_half_bars = max(3, int(math.ceil(((natural_dur / 0.92) / bar_sec) * 2.0)))
+        bars = min(3.5, needed_half_bars / 2.0)
         start_bar = bar_cursor
-        for _ in range(bars):
-            chorus_bar_mask.append(is_chorus)
         bar_cursor += bars
+        while len(chorus_bar_mask) < int(math.ceil(bar_cursor)):
+            chorus_bar_mask.append(is_chorus)
         line_plans.append(
             {
                 "idx": idx,
@@ -469,8 +469,8 @@ def build_band_gig_audio_track(
             }
         )
 
-    chorus_bar_mask.append(True)  # 1-bar energetic instrumental outro
-    total_bars = bar_cursor + 1
+    chorus_bar_mask.append(True)  # Punchy rockstar smash-cut outro
+    total_bars = max(4, int(math.ceil(bar_cursor + 0.5)))
 
     inst_L, inst_R, _ = synthesize_band_backing_track(gig_style, total_bars, chorus_bar_mask)
     total_samples = len(inst_L)
@@ -540,7 +540,9 @@ def build_band_gig_audio_track(
                 "emotion": ln.get("emotion", "unhinged" if is_chorus else "smug"),
                 "sfx": sfx_name,
                 "action": ln.get("action", "none"),
+                "camera_fx": ln.get("camera_fx", "none"),
                 "cutaway": ln.get("cutaway"),
+                "cutaway_style": ln.get("cutaway_style"),
                 "start": round(start_sec, 4),
                 "end": round(end_sec, 4),
                 "words": _compute_lyric_word_timings(ln["text"], start_sec, end_sec),

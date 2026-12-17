@@ -305,6 +305,10 @@ BANNED_AI_CLICHES = [
     "sir this is a wendy",
     "chaos ensues",
     "tell me you're",
+    "fun fact:",
+    "fun biology fact",
+    "did you know that",
+    "say that to my face",
 ]
 
 # Overused comedy crutches — penalized if repeated lazily outside actual finance topics
@@ -327,7 +331,12 @@ HARD_SAFETY_BLOCKLIST = [
 ]
 
 VALID_EMOTIONS = {"neutral", "smug", "deadpan", "shocked", "angry", "laughing", "unhinged"}
-VALID_SFX = {"none", "boom", "scratch", "sting", "bleep", "rimshot", "crickets", "pop", "whoosh"}
+VALID_SFX = {
+    "none", "boom", "scratch", "sting", "bleep", "rimshot", "crickets",
+    "pop", "whoosh", "notif_ping", "stamp_thud", "riser",
+}
+VALID_CUTAWAY_STYLES = {"phone_notif", "breaking_news", "price_receipt", "comic_stamp", "meme_card"}
+VALID_CAMERA_FX = {"none", "snap_zoom", "noir_freeze", "wide_chaos"}
 VALID_ACTIONS = {
     "none",
     "slam_couch",

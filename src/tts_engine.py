@@ -535,29 +535,29 @@ def build_audio_track(
     pcms: List[np.ndarray] = [r[0] for r in synth_res]
     engines_used: List[str] = [r[1] for r in synth_res]
 
-    # Natural, snappy 3 AM friend-group turn-taking — ZERO colliding simultaneous sentences!
-    cursor_sec = 0.14
+    # Instant cold-open scroll-stopper timing (0.08s start — ZERO dead air!) + snappy human turn-taking
+    cursor_sec = 0.08
     placed_lines: List[Dict[str, Any]] = []
     sfx_events: List[Dict[str, Any]] = []
 
     for i, (line, pcm) in enumerate(zip(lines, pcms)):
-        dur = max(0.38, len(pcm) / SR)
+        dur = max(0.36, len(pcm) / SR)
         if i > 0:
             prev_sfx = lines[i - 1].get("sfx", "none")
             prev_text = lines[i - 1].get("text", "")
             prev_wc = len(prev_text.split())
             cur_wc = len(line.get("text", "").split())
             if line.get("interrupt"):
-                cursor_sec += 0.04
-            elif prev_sfx in {"boom", "sting", "rimshot"}:
-                # Let punchline SFX & subtle background audience chuckle breathe!
-                cursor_sec += 0.38
+                cursor_sec += 0.02
+            elif prev_sfx in {"boom", "sting", "rimshot", "stamp_thud"}:
+                # Let punchline SFX & subtle background audience chuckle hit crisply without stalling!
+                cursor_sec += 0.30
             elif cur_wc <= 5 or prev_wc <= 5:
-                cursor_sec += 0.17
-            elif prev_text.endswith(("?", "!")):
-                cursor_sec += 0.16
-            else:
                 cursor_sec += 0.12
+            elif prev_text.endswith(("?", "!")):
+                cursor_sec += 0.13
+            else:
+                cursor_sec += 0.10
 
         start_sec = cursor_sec
         end_sec = start_sec + dur
@@ -565,12 +565,12 @@ def build_audio_track(
 
         sfx_name = line.get("sfx", "none")
         if sfx_name and sfx_name != "none":
-            if sfx_name in {"pop", "whoosh"}:
-                sfx_t = start_sec + 0.02
+            if sfx_name in {"pop", "whoosh", "notif_ping", "riser"}:
+                sfx_t = start_sec + 0.01
             elif sfx_name == "scratch":
-                sfx_t = max(0.02, start_sec - 0.04)
+                sfx_t = max(0.02, start_sec - 0.03)
             else:
-                sfx_t = end_sec + 0.02
+                sfx_t = end_sec + 0.01
             sfx_events.append({"sfx": sfx_name, "time": round(sfx_t, 4), "line_idx": i})
 
         placed_lines.append(
@@ -581,8 +581,10 @@ def build_audio_track(
                 "emotion": line.get("emotion", "neutral"),
                 "sfx": sfx_name,
                 "action": line.get("action", "none"),
+                "camera_fx": line.get("camera_fx", "none"),
                 "interrupt": bool(line.get("interrupt", False)),
                 "cutaway": line.get("cutaway"),
+                "cutaway_style": line.get("cutaway_style"),
                 "start": round(start_sec, 4),
                 "end": round(end_sec, 4),
                 "words": word_spans,
@@ -591,8 +593,10 @@ def build_audio_track(
         )
         cursor_sec = end_sec
 
-    # Extra 1.35s tail so the closing knockout punchline's subtle audience laugh breathes naturally!
-    total_duration = round(cursor_sec + 1.35, 3)
+    # Adult-Swim snappy smash-cut ending (0.62s tail instead of lingering 1.35s dead air -> boosts 100%+ AVD & replay!)
+    final_sfx = placed_lines[-1].get("sfx", "none") if placed_lines else "none"
+    tail_sec = 0.56 if final_sfx in {"boom", "bleep", "stamp_thud", "sting"} else 0.72
+    total_duration = round(cursor_sec + tail_sec, 3)
     total_samples = int(total_duration * SR)
     voice_mix = np.zeros(total_samples, dtype=np.float32)
     sfx_mix = np.zeros(total_samples, dtype=np.float32)

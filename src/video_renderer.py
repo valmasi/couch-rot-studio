@@ -218,38 +218,26 @@ def _draw_emotion_fx(
         d.polygon(pts, fill=(*color_rgb, 240), outline=(255, 255, 255, 255))
 
 
-def _draw_cutaway_card(
-    canvas: Image.Image,
-    text: str,
-    progress: float,
-    accent_rgb: Tuple[int, int, int],
-    font_cutaway: ImageFont.FreeTypeFont,
-) -> None:
-    """Render a high-retention Adult-Swim / Neo-Brutalist cutaway graphic card in the upper safe zone."""
-    # Spring scale pop-in over first 0.15s
-    scale = 1.0 if progress > 0.14 else 0.72 + 0.34 * math.sin((progress / 0.14) * (math.pi / 2))
-    card_w = int(860 * min(1.04, scale))
-    card_h = int(165 * min(1.04, scale))
-    x0 = (W - card_w) // 2
-    y0 = 265 - (card_h - 165) // 2
-    x1 = x0 + card_w
-    y1 = y0 + card_h
+def _infer_cutaway_style_local(text: str) -> str:
+    low = text.lower()
+    if any(k in low for k in ("alert", "mom:", "ex:", "text:", "dm:", "fbi", "nsa", "bank", "notif", "zoom", "screen time", "read:", "ad:", "linkedin:", "airdrop")):
+        return "phone_notif"
+    if any(k in low for k in ("breaking", "live:", "confirmed", "emergency", "science:", "threat level", "health inspector", "gym floor", "alien report", "synergy")):
+        return "breaking_news"
+    if any(k in low for k in ("$", "rx:", "exhibit", "step ", "receipt", "transcript", "price", "cost", "worth", "score", "rate", "count", "/mo", "fuel:", "notes:", "dinner:", "sets done", "package:", "review:", "dlc:")):
+        return "price_receipt"
+    if any(k in low for k in ("felony", "banned", "guilty", "0%", "100%", "denied", "threat", "supreme", "closed", "certified", "death:", "deceased", "terminated", "fatal", "voided", "eviction", "revoked", "blocked", "vacation", "sentient", "vibes only", "menace")):
+        return "comic_stamp"
+    return "meme_card"
 
-    d = ImageDraw.Draw(canvas, "RGBA")
-    # Hard brutalist offset shadow
-    d.rounded_rectangle([x0 + 12, y0 + 14, x1 + 12, y1 + 14], radius=22, fill=(0, 0, 0, 210))
-    # Card fill
-    d.rounded_rectangle([x0, y0, x1, y1], radius=22, fill=(18, 18, 28, 245), outline=(255, 255, 255, 255), width=6)
-    # Top neon accent strip
-    d.rounded_rectangle([x0 + 6, y0 + 6, x1 - 6, y0 + 28], radius=12, fill=(*accent_rgb, 255))
 
-    # Wrap text into max 2 clean natural lines (Title/Sentence case, zero Impact shouting!)
+def _wrap_cutaway_lines(text: str, max_chars: int = 24, max_lines: int = 2) -> List[str]:
     words = text.strip().split()
     lines: List[str] = []
     cur = ""
     for w in words:
         trial = (cur + " " + w).strip()
-        if len(trial) <= 24:
+        if len(trial) <= max_chars:
             cur = trial
         else:
             if cur:
@@ -257,13 +245,190 @@ def _draw_cutaway_card(
             cur = w
     if cur:
         lines.append(cur)
-    lines = lines[:2]
+    return lines[:max_lines]
 
+
+def _draw_cutaway_card(
+    canvas: Image.Image,
+    text: str,
+    progress: float,
+    accent_rgb: Tuple[int, int, int],
+    font_cutaway: ImageFont.FreeTypeFont,
+    style: Optional[str] = None,
+    frame_idx: int = 0,
+) -> None:
+    """
+    Render 5 distinct high-retention visual pattern-interrupt cards in the upper safe zone:
+    - `phone_notif`: Sleek iOS-style frosted notification banner sliding smoothly down from top
+    - `breaking_news`: Crimson LIVE TV Breaking News ticker with blinking LIVE indicator
+    - `price_receipt`: Tilted thermal receipt / store tag / court exhibit card with barcode lines
+    - `comic_stamp`: Slammed slanted high-impact rubber verdict stamp with spring bounce
+    - `meme_card`: Sleek modern frosted dark card with accent glow strip
+    """
+    chosen = (style or "").lower().strip()
+    if chosen not in {"phone_notif", "breaking_news", "price_receipt", "comic_stamp", "meme_card"}:
+        chosen = _infer_cutaway_style_local(text)
+
+    if chosen == "phone_notif":
+        # Smooth slide-down iOS lock-screen notification card!
+        ease = 1.0 - (1.0 - max(0.0, min(1.0, progress / 0.14))) ** 3
+        card_w, card_h = 880, 152
+        x0 = (W - card_w) // 2
+        y0 = int(170 - (1.0 - ease) * 95)
+        x1, y1 = x0 + card_w, y0 + card_h
+
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.rounded_rectangle([x0 + 6, y0 + 12, x1 + 6, y1 + 12], radius=34, fill=(0, 0, 0, 125))
+        d.rounded_rectangle([x0, y0, x1, y1], radius=34, fill=(24, 26, 36, 236), outline=(255, 255, 255, 65), width=2)
+
+        # Parse "SENDER: Message" cleanly if colon present
+        if ":" in text:
+            sender, body = [p.strip() for p in text.split(":", 1)]
+        else:
+            sender, body = "ALERT", text.strip()
+
+        # Left glowing app icon badge
+        icon_rgb = (239, 68, 68) if any(k in sender.lower() for k in ("alert", "bank", "card", "fridge")) else (34, 197, 94)
+        ix0, iy0 = x0 + 26, y0 + 30
+        d.rounded_rectangle([ix0, iy0, ix0 + 92, iy0 + 92], radius=22, fill=(*icon_rgb, 255))
+        icon_sym = "!" if icon_rgb[0] > 200 else "M"
+        if "$" in body or "card" in sender.lower() or "bank" in sender.lower():
+            icon_sym = "$"
+        elif "mom" in sender.lower() or "ex" in sender.lower():
+            icon_sym = "MSG"
+        f_ico = _load_font(28 if len(icon_sym) > 1 else 44, bold=True)
+        d.text((ix0 + 46, iy0 + 46), icon_sym, font=f_ico, fill=(255, 255, 255, 255), anchor="mm")
+
+        # Header + "now" timestamp + crisp message body
+        f_hdr = _load_font(25, bold=False)
+        f_msg = _load_font(33 if len(body) <= 30 else 28, bold=True)
+        d.text((ix0 + 114, y0 + 44), sender.upper()[:22], font=f_hdr, fill=(180, 195, 220, 235), anchor="lm")
+        d.text((x1 - 30, y0 + 44), "now", font=f_hdr, fill=(150, 162, 185, 210), anchor="rm")
+        msg_lines = _wrap_cutaway_lines(body, max_chars=28, max_lines=2)
+        if len(msg_lines) == 1:
+            d.text((ix0 + 114, y0 + 98), msg_lines[0], font=f_msg, fill=(255, 255, 255, 255), anchor="lm")
+        else:
+            f_msg_sm = _load_font(26, bold=True)
+            d.text((ix0 + 114, y0 + 82), msg_lines[0], font=f_msg_sm, fill=(255, 255, 255, 255), anchor="lm")
+            d.text((ix0 + 114, y0 + 116), msg_lines[1], font=f_msg_sm, fill=(240, 244, 250, 245), anchor="lm")
+        return
+
+    if chosen == "breaking_news":
+        # Crimson & white TV Breaking News chyron with live blinking dot!
+        scale = 1.0 if progress > 0.12 else 0.78 + 0.26 * math.sin((progress / 0.12) * (math.pi / 2))
+        card_w = int(900 * min(1.03, scale))
+        card_h = int(156 * min(1.03, scale))
+        x0 = (W - card_w) // 2
+        y0 = 248 - (card_h - 156) // 2
+        x1, y1 = x0 + card_w, y0 + card_h
+
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.rounded_rectangle([x0 + 8, y0 + 10, x1 + 8, y1 + 10], radius=14, fill=(0, 0, 0, 185))
+        d.rounded_rectangle([x0, y0, x1, y1], radius=14, fill=(16, 18, 28, 244), outline=(239, 68, 68, 255), width=4)
+        # Top red news ribbon
+        d.rounded_rectangle([x0 + 4, y0 + 4, x1 - 4, y0 + 50], radius=10, fill=(212, 26, 44, 255))
+        blink_on = (frame_idx // 8) % 2 == 0
+        if blink_on:
+            d.ellipse([x0 + 22, y0 + 17, x0 + 40, y0 + 35], fill=(255, 255, 255, 255))
+        f_rib = _load_font(24, bold=True)
+        d.text((x0 + 52, y0 + 26), "LIVE  |  BREAKING NEWS", font=f_rib, fill=(255, 255, 255, 255), anchor="lm")
+
+        clean_body = text.replace("BREAKING:", "").replace("LIVE:", "").strip()
+        lines = _wrap_cutaway_lines(clean_body, max_chars=26, max_lines=2)
+        f_hl = _load_font(36 if len(lines) == 1 else 31, bold=True)
+        if len(lines) == 1:
+            d.text((W // 2, y0 + 102), lines[0], font=f_hl, fill=(255, 255, 255, 255), anchor="mm")
+        else:
+            d.text((W // 2, y0 + 84), lines[0], font=f_hl, fill=(255, 255, 255, 255), anchor="mm")
+            d.text((W // 2, y0 + 124), lines[1], font=f_hl, fill=(253, 224, 71, 255), anchor="mm")
+        return
+
+    if chosen == "price_receipt":
+        # Tilted crisp off-white thermal receipt / court exhibit card!
+        scale = 1.0 if progress > 0.13 else 0.72 + 0.34 * math.sin((progress / 0.13) * (math.pi / 2))
+        cw, ch = 820, 178
+        card = Image.new("RGBA", (cw + 40, ch + 40), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(card)
+        ox, oy = 20, 20
+        cd.rounded_rectangle([ox + 8, oy + 10, ox + cw + 8, oy + ch + 10], radius=12, fill=(0, 0, 0, 155))
+        cd.rounded_rectangle([ox, oy, ox + cw, oy + ch], radius=12, fill=(248, 244, 232, 250), outline=(24, 24, 30, 255), width=4)
+        # Top dashed tear accent + label
+        cd.rectangle([ox + 18, oy + 44, ox + cw - 18, oy + 47], fill=(210, 48, 62, 220))
+        f_top = _load_font(22, bold=True)
+        cd.text((ox + 26, oy + 24), "OFFICIAL RECEIPT  //  COUCH ROT ARCHIVE", font=f_top, fill=(110, 104, 96, 255), anchor="lm")
+        # Crisp barcode accents on right
+        for bi in range(9):
+            bx = ox + cw - 92 + bi * 8
+            bw = 4 if bi % 2 == 0 else 2
+            cd.rectangle([bx, oy + 12, bx + bw, oy + 36], fill=(32, 32, 38, 220))
+
+        lines = _wrap_cutaway_lines(text, max_chars=25, max_lines=2)
+        f_rec = _load_font(38 if len(lines) == 1 else 32, bold=True)
+        if len(lines) == 1:
+            cd.text((ox + cw // 2, oy + 112), lines[0], font=f_rec, fill=(18, 20, 28, 255), anchor="mm")
+        else:
+            cd.text((ox + cw // 2, oy + 88), lines[0], font=f_rec, fill=(18, 20, 28, 255), anchor="mm")
+            cd.text((ox + cw // 2, oy + 136), lines[1], font=f_rec, fill=(205, 36, 52, 255), anchor="mm")
+
+        rot = card.rotate(2.3, resample=Image.Resampling.BICUBIC, expand=True)
+        if abs(scale - 1.0) > 0.02:
+            nw, nh = max(32, int(rot.width * min(1.04, scale))), max(32, int(rot.height * min(1.04, scale)))
+            rot = rot.resize((nw, nh), Image.Resampling.BILINEAR)
+        canvas.alpha_composite(rot, dest=((W - rot.width) // 2, 248 - rot.height // 2 + 85))
+        return
+
+    if chosen == "comic_stamp":
+        # High-impact slanted crimson verdict rubber stamp slamming in with overshoot!
+        if progress < 0.09:
+            scale = 1.42 - 0.46 * (progress / 0.09)
+        elif progress < 0.16:
+            scale = 0.96 + 0.04 * ((progress - 0.09) / 0.07)
+        else:
+            scale = 1.0
+        cw, ch = 800, 154
+        stamp = Image.new("RGBA", (cw + 40, ch + 40), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(stamp)
+        ox, oy = 20, 20
+        stamp_col = (232, 38, 58) if accent_rgb[0] > 120 else (245, 158, 11)
+        sd.rounded_rectangle([ox + 6, oy + 8, ox + cw + 6, oy + ch + 8], radius=20, fill=(0, 0, 0, 160))
+        sd.rounded_rectangle([ox, oy, ox + cw, oy + ch], radius=20, fill=(18, 12, 18, 224), outline=(*stamp_col, 255), width=8)
+        sd.rounded_rectangle([ox + 12, oy + 12, ox + cw - 12, oy + ch - 12], radius=12, fill=None, outline=(*stamp_col, 195), width=3)
+
+        lines = _wrap_cutaway_lines(text.upper(), max_chars=22, max_lines=2)
+        f_st = _load_font(42 if len(lines) == 1 else 34, bold=True)
+        if len(lines) == 1:
+            sd.text((ox + cw // 2, oy + ch // 2), lines[0], font=f_st, fill=(*stamp_col, 255), anchor="mm", stroke_width=2, stroke_fill=(255, 240, 240, 220))
+        else:
+            sd.text((ox + cw // 2, oy + 52), lines[0], font=f_st, fill=(255, 255, 255, 255), anchor="mm")
+            sd.text((ox + cw // 2, oy + 102), lines[1], font=f_st, fill=(*stamp_col, 255), anchor="mm")
+
+        rot = stamp.rotate(-4.8, resample=Image.Resampling.BICUBIC, expand=True)
+        if abs(scale - 1.0) > 0.01:
+            nw, nh = max(32, int(rot.width * scale)), max(32, int(rot.height * scale))
+            rot = rot.resize((nw, nh), Image.Resampling.BILINEAR)
+        canvas.alpha_composite(rot, dest=((W - rot.width) // 2, 248 - rot.height // 2 + 80))
+        return
+
+    # Default sleek modern `meme_card`
+    scale = 1.0 if progress > 0.14 else 0.72 + 0.34 * math.sin((progress / 0.14) * (math.pi / 2))
+    card_w = int(850 * min(1.04, scale))
+    card_h = int(154 * min(1.04, scale))
+    x0 = (W - card_w) // 2
+    y0 = 255 - (card_h - 154) // 2
+    x1 = x0 + card_w
+    y1 = y0 + card_h
+
+    d = ImageDraw.Draw(canvas, "RGBA")
+    d.rounded_rectangle([x0 + 10, y0 + 12, x1 + 10, y1 + 12], radius=22, fill=(0, 0, 0, 190))
+    d.rounded_rectangle([x0, y0, x1, y1], radius=22, fill=(16, 18, 28, 240), outline=(255, 255, 255, 210), width=4)
+    d.rounded_rectangle([x0 + 5, y0 + 5, x1 - 5, y0 + 22], radius=10, fill=(*accent_rgb, 255))
+
+    lines = _wrap_cutaway_lines(text, max_chars=24, max_lines=2)
     if len(lines) == 1:
-        _draw_outlined_text(d, (W // 2, y0 + card_h // 2 + 10), lines[0], font_cutaway, (255, 255, 255), stroke=3)
+        _draw_outlined_text(d, (W // 2, y0 + card_h // 2 + 8), lines[0], font_cutaway, (255, 255, 255), stroke=3)
     else:
-        _draw_outlined_text(d, (W // 2, y0 + 72), lines[0], font_cutaway, (255, 255, 255), stroke=3)
-        _draw_outlined_text(d, (W // 2, y0 + 125), lines[1], font_cutaway, accent_rgb, stroke=3)
+        _draw_outlined_text(d, (W // 2, y0 + 66), lines[0], font_cutaway, (255, 255, 255), stroke=3)
+        _draw_outlined_text(d, (W // 2, y0 + 116), lines[1], font_cutaway, accent_rgb, stroke=3)
 
 
 # Rich high-contrast translucent highlight pill colors matched cleanly to each character (white text on top pops!)
@@ -600,6 +765,7 @@ def _draw_hud_overlay(
     font_hook: ImageFont.FreeTypeFont,
     right_badge_text: str = "03:14 AM",
     right_badge_rgb: Tuple[int, int, int] = (56, 189, 248),
+    show_hook: bool = True,
 ) -> None:
     """Subtle top-left COUCH ROT channel stamp, right mode badge, cold-open hook banner, and progress bar."""
     d = ImageDraw.Draw(canvas, "RGBA")
@@ -616,20 +782,20 @@ def _draw_hud_overlay(
     d.rounded_rectangle([rx0, 74, 1038, 124], radius=25, fill=(12, 14, 22, 175), outline=(*right_badge_rgb, 115), width=2)
     d.text(((rx0 + 1038) // 2, 99), right_badge_text, font=font_brand, fill=(*right_badge_rgb, 245), anchor="mm")
 
-    # Opening hook banner (visible 0.0s to 2.4s in sleek modern Rubik typography)
-    if t_sec < 2.4:
-        alpha = int(255 * min(1.0, (2.4 - t_sec) / 0.4))
+    # Snappy cold-open hook banner (0.0s to 1.55s — clears before cutaways and never clutters!)
+    if show_hook and title and t_sec < 1.55:
+        alpha = int(255 * min(1.0, (1.55 - t_sec) / 0.30))
         clean_title = title.replace("#shorts", "").replace("#darkhumor", "").strip()[:52]
         hook_f = font_hook if len(clean_title) <= 32 else _load_font(30, bold=True)
         d.rounded_rectangle(
-            [72, 162, 1008, 236],
+            [72, 152, 1008, 224],
             radius=20,
             fill=(12, 14, 22, int(alpha * 0.78)),
             outline=(255, 255, 255, int(alpha * 0.28)),
             width=2,
         )
         d.text(
-            (W // 2, 199),
+            (W // 2, 188),
             clean_title,
             font=hook_f,
             fill=(255, 255, 255, alpha),
@@ -877,17 +1043,45 @@ def render_short_video(
 
             # Pull out to wide ensemble action shot whenever a physical stunt (throw / slam / guitar drop) is in flight!
             stunt_wide = any(-0.18 <= (t_sec - c["time"]) <= 1.25 for c in physics_cues)
+            line_cam_fx = str(active_line.get("camera_fx", "none")).lower() if active_line else "none"
+            line_elapsed = (t_sec - float(active_line["start"])) if active_line else 99.0
+            is_short_dagger = bool(active_line and not is_band_gig and len(str(active_line.get("text", "")).split()) <= 5)
+            is_noir_freeze = bool(
+                active_line
+                and (
+                    (line_cam_fx == "noir_freeze" and 0.0 <= line_elapsed <= 0.65)
+                    or (active_line.get("sfx") == "scratch" and 0.0 <= line_elapsed <= 0.42 and not is_band_gig)
+                )
+            )
+            is_snap_zoom = bool(
+                active_line
+                and active_spk in seat_centers
+                and not stunt_wide
+                and (line_cam_fx == "snap_zoom" or is_short_dagger or is_noir_freeze)
+            )
 
-            # Camera target: wide stadium/action shot during ALL choruses & physics stunts; punch-in on soloists!
-            if stunt_wide or is_all_chorus:
+            # Camera target: dynamic cold-open punch-in, razor-sharp reaction close-ups, noir freezes & wide stunts!
+            if stunt_wide or is_all_chorus or line_cam_fx == "wide_chaos":
                 target_zoom = 1.01 + (beat_val * 0.035 if is_all_chorus else 0.0)
                 target_fx = W / 2.0
                 target_fy = H / 2.0
+            elif is_snap_zoom and active_spk in seat_centers:
+                tx, ty = seat_centers[active_spk]
+                target_zoom = 1.33 if is_noir_freeze else 1.28
+                target_fx = tx * 0.72 + (W / 2.0) * 0.28
+                target_fy = ty * 0.56 + (H / 2.0) * 0.44
             elif active_line and active_spk in seat_centers and (
-                is_band_gig or active_line["index"] % 2 == 1 or active_emo in {"angry", "shocked", "unhinged"}
+                is_band_gig
+                or active_line["index"] == 0
+                or active_line["index"] % 2 == 1
+                or active_emo in {"angry", "shocked", "unhinged"}
             ):
                 tx, ty = seat_centers[active_spk]
-                target_zoom = (1.19 + beat_val * 0.03) if is_band_gig else (1.24 if active_emo in {"angry", "unhinged"} else 1.16)
+                target_zoom = (
+                    (1.19 + beat_val * 0.03)
+                    if is_band_gig
+                    else (1.24 if active_emo in {"angry", "unhinged"} else (1.19 if active_line["index"] == 0 else 1.16))
+                )
                 target_fx = tx * 0.65 + (W / 2.0) * 0.35
                 target_fy = ty * 0.55 + (H / 2.0) * 0.45
             else:
@@ -895,29 +1089,33 @@ def render_short_video(
                 target_fx = W / 2.0
                 target_fy = H / 2.0
 
-            # Second-order damped spring camera interpolation (organic cinematic follow with subtle momentum)
-            az = 68.0 * (target_zoom - cam_zoom) - 14.5 * cam_vz
-            ax = 62.0 * (target_fx - cam_fx) - 14.0 * cam_vx
-            ay = 62.0 * (target_fy - cam_fy) - 14.0 * cam_vy
+            # Second-order damped spring camera interpolation (snappier on reaction daggers & noir freeze!)
+            cam_k = 135.0 if is_snap_zoom else 68.0
+            cam_d = 18.5 if is_snap_zoom else 14.5
+            az = cam_k * (target_zoom - cam_zoom) - cam_d * cam_vz
+            ax = (cam_k * 0.92) * (target_fx - cam_fx) - cam_d * cam_vx
+            ay = (cam_k * 0.92) * (target_fy - cam_fy) - cam_d * cam_vy
             cam_vz += az * dt_cam
             cam_vx += ax * dt_cam
             cam_vy += ay * dt_cam
-            cam_zoom = max(1.0, min(1.32, cam_zoom + cam_vz * dt_cam))
+            cam_zoom = max(1.0, min(1.36, cam_zoom + cam_vz * dt_cam))
             cam_fx += cam_vx * dt_cam
             cam_fy += cam_vy * dt_cam
 
-            # Impact camera shake on boom / sting / scratch SFX
+            # Impact camera shake on boom / sting / scratch / stamp_thud SFX
             shake_x, shake_y = 0, 0
             flash_alpha = 0
             for ev in sfx_events:
                 dt = t_sec - ev["time"]
-                if 0.0 <= dt < 0.28 and ev["sfx"] in {"boom", "sting", "scratch"}:
+                if 0.0 <= dt < 0.28 and ev["sfx"] in {"boom", "sting", "scratch", "stamp_thud"}:
                     decay = (1.0 - dt / 0.28) ** 1.5
-                    mag = 22.0 if ev["sfx"] == "boom" else 14.0
+                    mag = 22.0 if ev["sfx"] in {"boom", "stamp_thud"} else 14.0
                     shake_x += int(math.sin(f * 2.9) * mag * decay)
                     shake_y += int(math.cos(f * 3.7) * mag * decay)
-                    if ev["sfx"] == "boom" and dt < 0.10:
+                    if ev["sfx"] in {"boom", "stamp_thud"} and dt < 0.10:
                         flash_alpha = max(flash_alpha, int(75 * (1.0 - dt / 0.10)))
+            if is_noir_freeze and line_elapsed < 0.08:
+                flash_alpha = max(flash_alpha, 65)
 
             # Additional physical camera jolt on Pymunk couch-slam, head-bonk & guitar-drop floor impacts!
             for imp_ev in physics_sim["impact_fx"]:
@@ -1078,13 +1276,23 @@ def render_short_video(
                 (W, H), Image.Resampling.BILINEAR
             )
 
-            # Subtle dramatic impact flash on boom SFX
+            # Dramatic Noir Freeze cinema pattern-interrupt (desaturated contrast + dark cinematic bars!)
+            if is_noir_freeze:
+                desat = ImageEnhance.Color(frame.convert("RGB")).enhance(0.24)
+                desat = ImageEnhance.Contrast(desat).enhance(1.16)
+                frame = desat.convert("RGBA")
+                vd = ImageDraw.Draw(frame, "RGBA")
+                vd.rectangle([0, 0, W, 62], fill=(0, 0, 0, 175))
+                vd.rectangle([0, H - 62, W, H], fill=(0, 0, 0, 175))
+
+            # Subtle dramatic impact flash on boom / stamp / noir-freeze hit
             if flash_alpha > 0:
-                overlay = Image.new("RGBA", (W, H), (255, 190, 120, flash_alpha))
+                overlay = Image.new("RGBA", (W, H), (255, 225, 195, flash_alpha))
                 frame = Image.alpha_composite(frame, overlay)
 
-            # Cutaway visual gag card (rendered cleanly in screen space above camera zoom)
-            if active_line and active_line.get("cutaway"):
+            # Typed Visual Pattern-Interrupt Cutaway (phone_notif, breaking_news, price_receipt, comic_stamp, meme_card)
+            has_cutaway_now = bool(active_line and active_line.get("cutaway"))
+            if has_cutaway_now and active_line is not None:
                 card_rgb = (250, 204, 21) if active_line["speaker"] == "ALL" else CAST.get(active_line["speaker"], CAST["JAX"])["color_rgb"]
                 _draw_cutaway_card(
                     frame,
@@ -1092,17 +1300,19 @@ def render_short_video(
                     t_sec - active_line["start"],
                     card_rgb,
                     font_cutaway,
+                    style=active_line.get("cutaway_style"),
+                    frame_idx=f,
                 )
 
             # Kinetic word-by-word captions
             _draw_kinetic_subtitles(frame, active_line, t_sec, font_sub, font_sub_pop, font_badge)
 
-            # Top channel HUD & cold-open hook title (pure Latin ASCII labels — zero missing-glyph boxes!)
+            # Top channel HUD & cold-open hook title (hide hook banner cleanly if a Line 0 cutaway is active!)
             if is_band_gig:
                 gig_tag = {"punk_garage": "LIVE - PUNK GIG", "synth_club": "LIVE - SYNTH GIG", "rooftop_cypher": "LIVE - ROOFTOP GIG"}.get(gig_style, "LIVE GIG")
-                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook, gig_tag, gig_cfg["stage_tint"])
+                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook, gig_tag, gig_cfg["stage_tint"], show_hook=not has_cutaway_now)
             else:
-                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook)
+                _draw_hud_overlay(frame, candidate.get("title", "COUCH ROT"), t_sec, total_dur, font_brand, font_hook, show_hook=not has_cutaway_now)
 
             rgb_frame = frame.convert("RGB")
             if not saved_thumb and f == thumb_frame_idx:
