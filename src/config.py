@@ -163,17 +163,18 @@ CAST: Dict[str, Dict] = {
     },
     "MILO": {
         "name": "Milo",
-        "archetype": "The Overeducated Nihilist / Deadpan Brain",
+        "archetype": "The High-Energy British Chaos-Nerd / Cheeky Wit",
         "age": 23,
-        "voice_pocket": "charles",
-        "pocket_temp": 0.45,
-        "pocket_pace": 0.98,
+        "voice_pocket": "stuart_bell",
+        "pocket_temp": 0.70,
+        "pocket_pace": 1.11,
+        "pocket_pitch_semitones": 1.65,
         "voice_kokoro": "bm_fable",
         "kokoro_lang": "en-gb",
-        "kokoro_speed": 1.06,
-        "voice_edge": "en-AU-WilliamMultilingualNeural",
-        "voice_rate": "+5%",
-        "voice_pitch": "+0Hz",
+        "kokoro_speed": 1.10,
+        "voice_edge": "en-GB-RyanNeural",
+        "voice_rate": "+10%",
+        "voice_pitch": "+4Hz",
         "color_hex": "#38BDF8",
         "color_rgb": (56, 189, 248),
         "seat_x_ratio": 0.50,
@@ -182,10 +183,9 @@ CAST: Dict[str, Dict] = {
         "eye_offset": (0.0, -0.07),
         "sprite_file": "milo.png",
         "personality": (
-            "Sleep-deprived night-shift lab tech & grad-school dropout with round glasses and surgical "
-            "British-dry understatement. Drops unsettlingly specific real science, history, or economic "
-            "receipts like casual small talk, gets pettily competitive over tiny technicalities, and "
-            "quietly admits deeply weird personal habits with a totally straight face."
+            "Bright, high-energy, mischievously cheerful British lab-tech with round glasses and rapid-fire comedic wit. "
+            "Delivers wild science, history, and bizarre personal confessions with sparkling upbeat enthusiasm and "
+            "involuntary nervous chuckles whenever he realizes how unhinged his own story sounds."
         ),
     },
     "ZOE": {

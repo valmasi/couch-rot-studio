@@ -95,17 +95,17 @@ PERSONALITY_PHYSICS: Dict[str, Dict[str, float]] = {
         "snap_quantize": 1.0,  # Stylized snappy pose accents on stressed syllables
     },
     "MILO": {
-        "k_head": 150.0,
-        "d_head": 21.5,   # Critically damped -> ultra-controlled deadpan precision!
-        "k_torso": 115.0,
-        "d_torso": 19.5,
-        "talk_lean": 7.5,
-        "talk_tilt": 3.6,
-        "talk_nod": 7.0,
-        "shrug_gain": 0.45,
-        "idle_freq": 1.10,
-        "idle_sway": 2.4,
-        "snap_quantize": 0.0,
+        "k_head": 185.0,
+        "d_head": 16.8,   # Upbeat, bouncy British comedic energy with playful nervous chuckle bounce!
+        "k_torso": 140.0,
+        "d_torso": 15.8,
+        "talk_lean": 13.0,
+        "talk_tilt": 5.0,
+        "talk_nod": 11.2,
+        "shrug_gain": 0.92,
+        "idle_freq": 1.42,
+        "idle_sway": 4.0,
+        "snap_quantize": 0.42,
     },
     "ZOE": {
         "k_head": 175.0,
@@ -240,9 +240,10 @@ def simulate_cast_performance(
                 states[prev_active_spk]["recoil"][1] += away_dir * 340.0
                 states[prev_active_spk]["tilt"][1] += away_dir * 125.0
 
-            # 2. Trigger Milo's signature comic glasses glint on his deadpan/smug entrances!
-            if active_spk == "MILO" and active_emo in {"deadpan", "smug", "neutral", "unhinged"}:
+            # 2. Trigger Milo's signature comic glasses glint + playful nervous chuckle bounce on entrances!
+            if active_spk == "MILO":
                 glint_timer["MILO"] = 0.0
+                states["MILO"]["chuckle"][0] = 0.85
             elif active_emo in {"shocked", "unhinged"} and active_spk != "MILO":
                 glint_timer["MILO"] = 0.0
 
@@ -341,13 +342,13 @@ def simulate_cast_performance(
                     emo_lean_mult = -0.65 if active_emo == "shocked" else (1.25 if active_emo in {"angry", "unhinged"} else 1.0)
                     target_lean = look_dir * prof["talk_lean"] * emo_lean_mult + idle_x * 0.4
                     target_squash = amp * 0.042
-                    target_shrug = max(0.0, (amp - 0.22)) * 16.0 * prof["shrug_gain"]
-                    emo_tilt = 1.35 if active_emo in {"unhinged", "smug"} else 1.0
+                    target_shrug = max(0.0, (amp - 0.22)) * 16.0 * prof["shrug_gain"] + (max(0.0, chuckle_osc * 0.9) if spk == "MILO" else 0.0)
+                    emo_tilt = 1.35 if active_emo in {"unhinged", "smug", "laughing"} else 1.0
                     target_tilt = (
                         math.sin(t_sec * 4.2 + idx_c) * prof["talk_tilt"] * (0.35 + 0.85 * amp) * emo_tilt
                         + look_dir * 2.5
                     )
-                    target_nod = -amp * prof["talk_nod"] + math.cos(t_sec * 5.5) * 3.0 * amp
+                    target_nod = -amp * prof["talk_nod"] + math.cos(t_sec * 5.5) * 3.0 * amp + (chuckle_osc * 0.55 if spk == "MILO" else 0.0)
                     target_yaw = look_dir * (0.75 + 0.25 * amp)
                 else:
                     # Active Listener Behavior: inhale anticipation, attentive turn, or amused/shocked reaction!
@@ -435,16 +436,16 @@ def simulate_cast_performance(
                 else:
                     viseme = "IDLE"
 
-            # Facial brow/lid expression state
+            # Facial brow/lid expression state (keep Milo upbeat, bright & cheeky — never sad/gloomy!)
             if is_speaking:
-                brow_mood = active_emo
+                brow_mood = ("laughing" if (spk == "MILO" and active_emo in {"deadpan", "neutral"}) else active_emo)
             else:
                 if st["chuckle"][0] > 0.18 or active_emo == "laughing":
                     brow_mood = "laughing"
                 elif active_emo in {"shocked", "unhinged"}:
                     brow_mood = "skeptical" if spk in {"MILO", "ZOE"} else "shocked"
                 elif spk == "MILO":
-                    brow_mood = "deadpan"
+                    brow_mood = "smug"
                 else:
                     brow_mood = "neutral"
 

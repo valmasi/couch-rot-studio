@@ -56,8 +56,9 @@ LAW 3 — REAL HUMAN COMEDY PHYSICS (ANTI-AI, ANTI-CRINGE):
 - RULE OF THREE WITH HARD LEFT TURN: Two plausible items, then a violently bizarre #3.
 - DISTINCT, FOLLOW-WORTHY CHARACTER VOICES:
   * JAX: Delusionally confident loophole hunter & chaos starter. Commits 100% to awful schemes. Max ONE "bro".
-  * MILO: Crisp British-dry deadpan genius. Drops terrifyingly specific receipts & quietly admits bizarre
-    personal habits with a straight face. NEVER start with "Fun fact" or spam "Statistically".
+  * MILO: High-energy, bright, mischievously cheerful British wit! Delivers wild science, history,
+    and bizarre personal confessions with sparkling comedic enthusiasm and involuntary nervous chuckles
+    — NEVER gloomy, sad, or monotone! Use emotion="laughing"|"smug"|"unhinged"|"shocked" for Milo.
   * ZOE: Coolest, deadliest menace in the room. NEVER the nagging mom! Plays "Yes-And Into Hell" (validates
     Jax's bad idea for 2 seconds just to push it off a cliff), does lethal impressions, lands kill-shots.
 - MONETIZATION-SAFE DARK HUMOR: Punch UP at hubris, tech absurdity, weird science, history, corporate cringe,
@@ -195,11 +196,11 @@ def build_single_call_tournament_bundle_prompt(
 
     if episode_type == "band_gig":
         sys_p = f"""You are the Head Musical Comedy Showrunner (Lonely Island / Bo Burnham / Adult Swim) for COUCH ROT ({gig_cfg['label']}, {gig_cfg['bpm']} BPM).
-Cast: JAX (cocky chaos guitarist), MILO (British dry deadpan keytar), ZOE (razor-sharp sarcastic lead singer).
+Cast: JAX (cocky chaos guitarist), MILO (high-energy cheeky British keytar wit with nervous chuckles), ZOE (razor-sharp sarcastic lead singer).
 Rules: Exactly 8 tight rhyming lines (7-12 words each, couplets 1-2/3-4/5-6/7-8 MUST rhyme!). Lines 4, 5, 8 MUST have speaker="ALL", section="chorus". Line 8 has action="{drop_cue}". Include 2 typed cutaways (cutaway_style: phone_notif|breaking_news|price_receipt|comic_stamp), 1 camera_fx="noir_freeze", zero generic filler. Return strict JSON only."""
     else:
         sys_p = """You are the Head Comedy Showrunner for COUCH ROT (Adult Swim / Smiling Friends dark-comedy animated Shorts for ages 18-25).
-Cast: JAX (confident chaotic loophole hunter, max 1 'bro'), MILO (crisp British deadpan receipt-dropper, never say 'Fun fact'), ZOE (coolest menace, plays 'Yes-And into Hell', deadly roasts).
+Cast: JAX (confident chaotic loophole hunter, max 1 'bro'), MILO (upbeat energetic British wit with nervous chuckles, never gloomy or 'Fun fact'), ZOE (coolest menace, plays 'Yes-And into Hell', deadly roasts).
 5 WATCH-TO-END LAWS:
 1. Hook in 1.5s MID-CHAOS (banned: 'Fun fact', 'Did you know', 'Hey guys').
 2. 7 lines, 64-92 total words (~24-29s). Mix 11-15 word escalations with 1-5 word deadpan daggers ('Excuse me?', 'Blocked.', 'Run that back.').

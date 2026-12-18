@@ -576,11 +576,10 @@ def simulate_character_arms(
                             want_R = True
 
                     elif spk == "MILO":
-                        # Milo's right forearm rises calmly UP-RIGHT from his navy sweater lap — 100% clear of Zoe!
-                        if active_emo in {"smug", "deadpan", "shocked"} and line_elapsed < 1.25:
-                            tgt_R_x, tgt_R_y = sh_R[0] + 46.0 + beat_sway_x * 0.30, cy + 148.0 + beat_sway_y * 0.45
-                            hand_R = "PALM_SHRUG" if active_emo == "shocked" else "OPEN_GESTURE"
-                            want_R = True
+                        # Milo's right forearm rises energetically & expressively as he cracks jokes — 100% clear of Zoe!
+                        tgt_R_x, tgt_R_y = sh_R[0] + 48.0 + beat_sway_x * 0.48, cy + 144.0 + beat_sway_y * 0.65
+                        hand_R = "PALM_SHRUG" if active_emo in {"shocked", "laughing"} else ("POINT" if active_emo == "unhinged" else "OPEN_GESTURE")
+                        want_R = True
 
                     elif spk == "ZOE":
                         # Zoe's left forearm rises effortlessly UP-LEFT from her leather jacket lap — 100% clear of Milo!

@@ -38,6 +38,30 @@ class TestVoiceQualityAndHumanization(unittest.TestCase):
         self.assertIn("PlayStation 5", spoken)
         self.assertIn("three hundred milligrams", spoken)
 
+        # Verify Milo receives upbeat nervous laughs & uplifted exclamation cadence (never gloomy flat periods)
+        milo_spoken = humanize_spoken_text(
+            "Statistically if you don't open the banking app, the debt remains theoretical.",
+            emotion="laughing",
+            is_singing=False,
+            speaker="MILO",
+        )
+        self.assertTrue(
+            ("ha ha" in milo_spoken.lower()) or ("haha" in milo_spoken.lower()),
+            f"Expected Milo nervous chuckle in: {milo_spoken}",
+        )
+        self.assertTrue(
+            milo_spoken.endswith(("!", "?")),
+            f"Expected uplifted non-flat ending for Milo: {milo_spoken}",
+        )
+        # Verify 'Wait...' lines never double up 'wait, wait'
+        milo_wait = humanize_spoken_text(
+            "Wait—did you know crows hold grudges for 17 years?",
+            emotion="laughing",
+            is_singing=False,
+            speaker="MILO",
+        )
+        self.assertNotIn("wait, wait", milo_wait.lower())
+
     def test_02_kokoro_couch_banter_passes_5_metric_gate_with_zero_overlap(self) -> None:
         lines = [
             {

@@ -1165,7 +1165,11 @@ def render_short_video(
                 # 1. 6-Viseme Phoneme Lip-Sync + Active Listener Smirk/Gasp Micro-Expressions
                 mx = int(base_sp.width * meta["mouth_frac"][0])
                 my = int(base_sp.height * meta["mouth_frac"][1])
-                emo_for_spk = active_emo if is_speaking else "neutral"
+                emo_for_spk = (
+                    ("laughing" if (spk == "MILO" and active_emo in {"deadpan", "neutral"}) else active_emo)
+                    if is_speaking
+                    else "neutral"
+                )
                 sp_face = draw_viseme_mouth(
                     base_sp,
                     (mx, my),

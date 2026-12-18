@@ -1,7 +1,7 @@
 """
 Ultra-Human Neural Voice Engine:
 - Tier 1 (Default, $0/mo Local Offline CPU): Kyutai Pocket-TTS 100M Flow-Matching Neural Actors
-  (`marius` = Jax, `charles` = Milo, `cosette` = Zoe) — 24 kHz native, ~0.55x RTF on CPU, real human
+  (`marius` = Jax, `stuart_bell` = Milo, `cosette` = Zoe) — 24 kHz native, ~0.55x RTF on CPU, real human
   breathing & comedic inflection, ZERO newsreader stiffness or robotic vocoder artifacts!
 - Tier 2 Fallback: Microsoft Multilingual v2 HD Neural Actors (`edge-tts`, $0/mo)
 - Tier 3 Fallback: Offline Kokoro-82M ONNX (`am_puck`, `bm_fable`, `af_bella`)
@@ -121,17 +121,27 @@ def _get_pocket_voice_state(model, voice_name: str):
     return _POCKET_VOICE_STATES[voice_name]
 
 
-def _apply_gentle_tempo(pcm: np.ndarray, tempo: float) -> np.ndarray:
-    """Apply transparent WSOLA tempo adjustment (ZERO pitch warp) only when meaningfully different from 1.0."""
+def _apply_gentle_tempo(pcm: np.ndarray, tempo: float, pitch_semitones: float = 0.0) -> np.ndarray:
+    """Apply transparent tempo & optional pitch-lift adjustment via a single studio FFmpeg filter chain."""
     tempo = max(0.84, min(1.18, float(tempo)))
-    if len(pcm) < 400 or abs(tempo - 1.0) < 0.025:
+    pitch_semitones = max(-3.0, min(3.5, float(pitch_semitones)))
+    has_pitch = abs(pitch_semitones) >= 0.10
+    if len(pcm) < 400 or (not has_pitch and abs(tempo - 1.0) < 0.025):
         return pcm
+    if has_pitch:
+        ratio = 2.0 ** (pitch_semitones / 12.0)
+        rem_tempo = max(0.75, min(1.30, tempo / ratio))
+        filt = f"asetrate={int(round(SR * ratio))},aresample={SR}"
+        if abs(rem_tempo - 1.0) >= 0.015:
+            filt += f",atempo={rem_tempo:.5f}"
+    else:
+        filt = f"atempo={tempo:.4f}"
     ff = imageio_ffmpeg.get_ffmpeg_exe()
     proc = subprocess.run(
         [
             ff, "-y",
             "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
-            "-filter:a", f"atempo={tempo:.4f}",
+            "-filter:a", filt,
             "-f", "f32le", "-ar", str(SR), "-ac", "1", "-loglevel", "error", "pipe:1",
         ],
         input=pcm.astype(np.float32).tobytes(),
@@ -160,7 +170,12 @@ def _synth_line_pocket_tts(
     base_temp = float(char.get("pocket_temp", 0.55))
     emo_delta = POCKET_EMOTION_TEMP_DELTA.get(emotion, 0.0)
     sing_boost = 0.06 if is_singing else 0.0
-    final_temp = max(0.34, min(0.70, base_temp + emo_delta + sing_boost))
+    # Keep Milo permanently uplifted & lively (never pulled down into gloomy/low deadpan!)
+    if speaker == "MILO":
+        emo_delta = max(0.0, emo_delta + 0.04)
+        final_temp = max(0.66, min(0.75, base_temp + emo_delta + sing_boost))
+    else:
+        final_temp = max(0.34, min(0.70, base_temp + emo_delta + sing_boost))
 
     with _POCKET_LOCK:
         state = _get_pocket_voice_state(model, vname)
@@ -174,19 +189,27 @@ def _synth_line_pocket_tts(
 
     base_pace = float(char.get("pocket_pace", 0.99))
     emo_pace = POCKET_EMOTION_PACE.get(emotion, 0.99)
-    # Pocket-TTS is naturally brisk: keep pure untouched 1.0x on Couch; slightly relaxed groovy 0.91x on Band Gigs!
-    sing_pace = 0.90 if is_singing else 1.0
-    target_tempo = ((base_pace * 0.5 + emo_pace * 0.5) * sing_pace) * float(pace_scale)
+    if speaker == "MILO":
+        # Snappy, bouncy British comedic pacing (1.07-1.10x on Couch, groovy 0.98x on Band Gigs!)
+        sing_pace = 0.93 if is_singing else 1.0
+        target_tempo = max(1.06 if not is_singing else 0.94, base_pace * sing_pace * float(pace_scale))
+    else:
+        # Pocket-TTS is naturally brisk: keep pure untouched 1.0x on Couch; slightly relaxed groovy 0.90x on Band Gigs!
+        sing_pace = 0.90 if is_singing else 1.0
+        target_tempo = ((base_pace * 0.5 + emo_pace * 0.5) * sing_pace) * float(pace_scale)
 
-    # Automatic anti-rush guard: if Pocket-TTS delivered a dense line too fast (>3.75 WPS), relax gently!
+    # Automatic anti-rush guard: if Pocket-TTS delivered a dense line too fast, relax gently!
     wc = len(spoken_text.split())
     raw_dur = max(0.25, len(pcm_44k) / float(SR))
     raw_wps = wc / raw_dur
-    max_target_wps = 3.25 if is_singing else 3.65
+    max_target_wps = 3.35 if is_singing else (3.85 if speaker == "MILO" else 3.65)
     if wc >= 5 and (raw_wps * target_tempo) > max_target_wps:
-        target_tempo = max(0.84, max_target_wps / raw_wps)
+        target_tempo = max(0.86, max_target_wps / raw_wps)
 
-    pcm_44k = _apply_gentle_tempo(pcm_44k, target_tempo)
+    pitch_st = float(char.get("pocket_pitch_semitones", 0.0))
+    if is_singing and pitch_st > 0.0:
+        pitch_st = min(pitch_st, 1.45)
+    pcm_44k = _apply_gentle_tempo(pcm_44k, target_tempo, pitch_semitones=pitch_st)
     return pcm_44k
 
 
@@ -255,11 +278,13 @@ def _polish_human_voice(
     target_rms: float = 0.185,
     hype_boost: float = 1.0,
     is_pocket: bool = False,
+    bright_uplift: bool = False,
 ) -> np.ndarray:
     """
     Warm Adult-Swim / Broadcast Podcast Mic EQ + transparent dynamics (ZERO metallic distortion!):
     - For Kyutai Pocket-TTS: preserves native intimate microphone warmth & natural human breath
-    - For Edge/Kokoro: adds subtle warmth & consonant presence so phone speakers stay crisp
+    - When `bright_uplift=True` (Milo): trims gloomy low-mid mud (175-310 Hz) and boosts bright
+      cheeky comedic sparkle (>2.6 kHz) so he sounds smiling, upbeat, and full of life!
     """
     if len(pcm) < 128:
         return pcm
@@ -267,18 +292,22 @@ def _polish_human_voice(
     try:
         from scipy.signal import butter, sosfilt
 
-        sos_hp = butter(2, 75.0 if is_pocket else 80.0, btype="highpass", fs=SR, output="sos")
+        sos_hp = butter(2, 95.0 if bright_uplift else (75.0 if is_pocket else 80.0), btype="highpass", fs=SR, output="sos")
         sig = sosfilt(sos_hp, sig).astype(np.float32)
 
-        sos_warm = butter(2, [155.0, 330.0], btype="bandpass", fs=SR, output="sos")
+        sos_warm = butter(2, [160.0, 320.0], btype="bandpass", fs=SR, output="sos")
         warm = sosfilt(sos_warm, sig).astype(np.float32)
 
-        sos_air = butter(2, 3400.0 if is_pocket else 3000.0, btype="highpass", fs=SR, output="sos")
+        sos_air = butter(2, 2600.0 if bright_uplift else (3400.0 if is_pocket else 3000.0), btype="highpass", fs=SR, output="sos")
         air = sosfilt(sos_air, sig).astype(np.float32)
 
-        warm_amt = 0.11 if is_pocket else 0.16
-        air_amt = 0.10 if is_pocket else 0.24
-        sig = sig + warm * warm_amt + air * air_amt
+        if bright_uplift:
+            # Cut gloomy low chest heaviness, lift crisp bright smile presence!
+            sig = sig - warm * 0.16 + air * 0.24
+        else:
+            warm_amt = 0.11 if is_pocket else 0.16
+            air_amt = 0.10 if is_pocket else 0.24
+            sig = sig + warm * warm_amt + air * air_amt
     except Exception:
         pass
 
@@ -378,16 +407,17 @@ def synthesize_character_line(
     - Tier 3 Fallback: Offline Kokoro-82M (`am_puck`, `bm_fable`, `af_bella`)
     """
     char = CAST.get(speaker, CAST["JAX"])
-    spoken_text = humanize_spoken_text(text, emotion=emotion, is_singing=is_singing)
+    spoken_text = humanize_spoken_text(text, emotion=emotion, is_singing=is_singing, speaker=speaker)
     pref = (get_runtime_setting("tts_engine", SETTINGS.tts_engine) or "pocket_tts").lower()
-    hype = 1.07 if (is_singing or emotion in {"unhinged", "angry", "shocked"}) else 1.0
+    is_milo = (speaker or "").upper() == "MILO"
+    hype = 1.08 if (is_singing or is_milo or emotion in {"unhinged", "angry", "shocked"}) else 1.0
 
     # Tier 1: Kyutai Pocket-TTS Flow-Matching Neural Actors (natural human cadence, breaths, zero robotic sheen!)
     if pref in {"pocket_tts", "pocket", "auto", ""}:
         try:
             pcm_pocket = _synth_line_pocket_tts(spoken_text, speaker, emotion, pace_scale, is_singing)
             if pcm_pocket is not None and len(pcm_pocket) > int(0.18 * SR):
-                return _polish_human_voice(pcm_pocket, hype_boost=hype, is_pocket=True), "pocket-tts-neural"
+                return _polish_human_voice(pcm_pocket, hype_boost=hype, is_pocket=True, bright_uplift=is_milo), "pocket-tts-neural"
         except Exception:
             pass
 
@@ -400,7 +430,7 @@ def synthesize_character_line(
                     asyncio.run(_synth_line_edge_hd(spoken_text, speaker, emotion, pace_scale, is_singing, mp3_path))
                     if mp3_path.exists() and mp3_path.stat().st_size > 800:
                         pcm = _trim_silence_gentle(_decode_mp3_to_pcm(mp3_path))
-                        return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False), "edge-multilingual-hd"
+                        return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False, bright_uplift=is_milo), "edge-multilingual-hd"
                 except Exception:
                     if attempt < 2:
                         time.sleep(0.45 * (attempt + 1))
@@ -423,7 +453,7 @@ def synthesize_character_line(
             )
             pcm = _resample_to_44k(np.asarray(samples, dtype=np.float32), orig_sr)
             pcm = _trim_silence_gentle(pcm)
-            return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False), "kokoro-82m"
+            return _polish_human_voice(pcm, hype_boost=hype, is_pocket=False, bright_uplift=is_milo), "kokoro-82m"
         except Exception:
             pass
 
@@ -460,7 +490,7 @@ def synthesize_lines_batch(
             sem = asyncio.Semaphore(4)
 
             async def _one(idx: int, raw_text: str, spk: str, emo: str) -> Optional[Path]:
-                spoken = humanize_spoken_text(raw_text, emotion=emo, is_singing=is_singing)
+                spoken = humanize_spoken_text(raw_text, emotion=emo, is_singing=is_singing, speaker=spk)
                 mp3_p = td_path / f"ln_{idx}.mp3"
                 async with sem:
                     for attempt in range(3):

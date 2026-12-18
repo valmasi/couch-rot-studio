@@ -60,12 +60,15 @@ _NUMBER_WORDS = {
 }
 
 
+_LAUGH_INTERJECTIONS = {"ha", "haha", "hahaha", "hehe", "heh"}
+
+
 def _normalize_tokens(text: str) -> List[str]:
     s = text.lower()
     # Expand Whisper '$40' formatting to '40 dollars' so currency words & symbols compare apples-to-apples
     s = re.sub(r"\$(\d+)", r"\1 dollars", s)
     cleaned = re.sub(r"[^a-z0-9\s]", " ", s)
-    tokens = [_NUMBER_WORDS.get(t, t) for t in cleaned.split() if t]
+    tokens = [_NUMBER_WORDS.get(t, t) for t in cleaned.split() if t and t not in _LAUGH_INTERJECTIONS]
     return tokens
 
 
@@ -160,7 +163,13 @@ def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], 
     """Run local Faster-Whisper ASR with real millisecond word timestamps on the mixed WAV."""
     model = _get_whisper_model()
     expected_humanized = " ".join(
-        humanize_spoken_text(ln["text"], is_singing=is_singing) for ln in expected_lines
+        humanize_spoken_text(
+            ln["text"],
+            emotion=str(ln.get("emotion", "neutral")),
+            is_singing=is_singing,
+            speaker=str(ln.get("speaker", "")),
+        )
+        for ln in expected_lines
     )
     exp_tokens = _normalize_tokens(expected_humanized)
     if not model or not audio_wav.exists() or not exp_tokens:
