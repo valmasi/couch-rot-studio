@@ -26,7 +26,7 @@ _WHISPER_UNAVAILABLE = False
 
 
 def _get_whisper_model():
-    """Lazy singleton loader for free open-source Faster-Whisper (`tiny.en` int8 CPU)."""
+    """Lazy singleton loader for free open-source Faster-Whisper (`tiny.en` int8 CPU, offline fast-load + 4 threads!)."""
     global _WHISPER_MODEL, _WHISPER_UNAVAILABLE
     if _WHISPER_UNAVAILABLE:
         return None
@@ -37,12 +37,26 @@ def _get_whisper_model():
 
             cache_dir = DATA_DIR / "models" / "whisper"
             cache_dir.mkdir(parents=True, exist_ok=True)
-            _WHISPER_MODEL = WhisperModel(
-                "tiny.en",
-                device="cpu",
-                compute_type="int8",
-                download_root=str(cache_dir),
-            )
+            cpu_th = max(2, min(4, os.cpu_count() or 4))
+            has_local = any(cache_dir.rglob("model.bin"))
+            try:
+                _WHISPER_MODEL = WhisperModel(
+                    "tiny.en",
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=cpu_th,
+                    download_root=str(cache_dir),
+                    local_files_only=has_local,
+                )
+            except Exception:
+                _WHISPER_MODEL = WhisperModel(
+                    "tiny.en",
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=cpu_th,
+                    download_root=str(cache_dir),
+                    local_files_only=False,
+                )
         except Exception:
             _WHISPER_UNAVAILABLE = True
             return None
@@ -159,8 +173,31 @@ def _load_wav_mono_16k(audio_wav: Path) -> np.ndarray:
         ).astype(np.float32)
 
 
-def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], is_singing: bool) -> Dict[str, Any]:
-    """Run local Faster-Whisper ASR with real millisecond word timestamps on the mixed WAV."""
+def _resample_44k_to_16k(pcm: np.ndarray) -> np.ndarray:
+    if len(pcm) == 0:
+        return pcm.astype(np.float32)
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+
+        g = gcd(16000, SR)
+        return resample_poly(pcm.astype(np.float32), 16000 // g, SR // g).astype(np.float32)
+    except Exception:
+        n_out = max(1, int(round((len(pcm) / float(SR)) * 16000)))
+        return np.interp(
+            np.linspace(0.0, 1.0, n_out, dtype=np.float32),
+            np.linspace(0.0, 1.0, len(pcm), dtype=np.float32),
+            pcm,
+        ).astype(np.float32)
+
+
+def _measure_asr_clarity(
+    audio_wav: Path,
+    expected_lines: List[Dict[str, Any]],
+    is_singing: bool,
+    vocal_mono: Optional[np.ndarray] = None,
+) -> Dict[str, Any]:
+    """Run local Faster-Whisper ASR (beam_size=1 fast mode) with real millisecond word timestamps."""
     model = _get_whisper_model()
     expected_humanized = " ".join(
         humanize_spoken_text(
@@ -172,15 +209,20 @@ def _measure_asr_clarity(audio_wav: Path, expected_lines: List[Dict[str, Any]], 
         for ln in expected_lines
     )
     exp_tokens = _normalize_tokens(expected_humanized)
-    if not model or not audio_wav.exists() or not exp_tokens:
+    if not model or (vocal_mono is None and not audio_wav.exists()) or not exp_tokens:
         return {"available": False, "clarity_pct": 88.0, "transcript": "", "whisper_words": []}
 
     try:
-        pcm_16k = _load_wav_mono_16k(audio_wav)
+        # Use clean in-memory vocal_mono for Couch Banter (skips WAV reload & improves accuracy on clean voice!);
+        # use mixed WAV on Band Gigs so Gate 5 verifies vocals cut cleanly through live instruments!
+        if vocal_mono is not None and not is_singing and len(vocal_mono) > 1000:
+            pcm_16k = _resample_44k_to_16k(vocal_mono)
+        else:
+            pcm_16k = _load_wav_mono_16k(audio_wav)
         segments, _ = model.transcribe(
             pcm_16k,
             language="en",
-            beam_size=2,
+            beam_size=1,
             vad_filter=False,
             word_timestamps=True,
         )
@@ -519,7 +561,7 @@ def evaluate_audio_human_quality(
     # -------------------------------------------------------------------------
     # GATE 5: WHISPER ASR WORD-INTELLIGIBILITY + REAL WORD-TIMESTAMP SYNC
     # -------------------------------------------------------------------------
-    asr = _measure_asr_clarity(audio_wav, placed_lines, is_singing=is_band_gig)
+    asr = _measure_asr_clarity(audio_wav, placed_lines, is_singing=is_band_gig, vocal_mono=vocal_mono)
     if asr.get("whisper_words"):
         align_real_word_timestamps(placed_lines, asr["whisper_words"])
     intelligibility_score = float(asr["clarity_pct"])

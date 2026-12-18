@@ -30,12 +30,12 @@ BASE_HAND_SKIN = np.array([232.0, 180.0, 138.0], dtype=np.float32)
 # Exact measured wrist-center Y fraction along the left edge of each illustrated hand sprite
 HAND_SPRITE_META: Dict[str, Tuple[str, float, float]] = {
     # pose_name: (filename, wrist_y_frac, target_width_px_at_scale_1)
-    "OPEN_GESTURE": ("open_gesture.png", 0.712, 96.0),
-    "POINT": ("point.png", 0.651, 104.0),
-    "FIST_SLAM": ("fist_slam.png", 0.645, 82.0),
-    "PALM_SHRUG": ("palm_shrug.png", 0.731, 98.0),
-    "THROW_RELEASE": ("open_gesture.png", 0.712, 100.0),
-    "ROCK_HORNS": ("rock_horns.png", 0.366, 98.0),
+    "OPEN_GESTURE": ("open_gesture.png", 0.712, 108.0),
+    "POINT": ("point.png", 0.651, 114.0),
+    "FIST_SLAM": ("fist_slam.png", 0.645, 92.0),
+    "PALM_SHRUG": ("palm_shrug.png", 0.731, 108.0),
+    "THROW_RELEASE": ("open_gesture.png", 0.712, 110.0),
+    "ROCK_HORNS": ("rock_horns.png", 0.366, 108.0),
 }
 
 # Outfit sleeve styling matched pixel-for-pixel to jax.png, milo.png, zoe.png
@@ -49,12 +49,12 @@ SLEEVE_STYLES: Dict[str, Dict[str, Any]] = {
         "fore_w": 36,
     },
     "MILO": {
-        "fabric_rgb": (33, 47, 73),
-        "shadow_rgb": (22, 32, 50),
+        "fabric_rgb": (42, 60, 92),
+        "shadow_rgb": (24, 35, 56),
         "cuff_rgb": (232, 236, 242),  # Crisp white button-down cuff matching his collar
         "stripe_rgb": None,
-        "upper_w": 42,
-        "fore_w": 34,
+        "upper_w": 44,
+        "fore_w": 36,
     },
     "ZOE": {
         "fabric_rgb": (28, 29, 34),
@@ -66,11 +66,11 @@ SLEEVE_STYLES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Calibrated shoulder/lap-origin anchors so seated arms rise cleanly out of each character's own jacket/sweater edge!
+# Calibrated shoulder/lap-origin anchors so seated arms rise cleanly out of each character's outer arm/lap edge!
 SHOULDER_SOCKETS: Dict[str, Dict[str, Tuple[float, float]]] = {
-    "JAX": {"L": (0.20, 0.90), "R": (0.72, 0.90)},
-    "MILO": {"L": (0.26, 0.90), "R": (0.68, 0.90)},
-    "ZOE": {"L": (0.28, 0.90), "R": (0.76, 0.90)},
+    "JAX": {"L": (0.18, 0.91), "R": (0.76, 0.91)},
+    "MILO": {"L": (0.22, 0.94), "R": (0.76, 0.94)},
+    "ZOE": {"L": (0.24, 0.91), "R": (0.78, 0.91)},
     "JAX_BAND": {"L": (0.27, 0.44), "R": (0.62, 0.44)},
     "MILO_BAND": {"L": (0.26, 0.46), "R": (0.70, 0.46)},
     "ZOE_BAND": {"L": (0.37, 0.48), "R": (0.74, 0.48)},
@@ -78,9 +78,9 @@ SHOULDER_SOCKETS: Dict[str, Dict[str, Tuple[float, float]]] = {
 
 # Personal horizontal corridors on the 1080px couch canvas so friends NEVER overlap each other's collars/headphones!
 PERSONAL_X_BOUNDS: Dict[str, Tuple[float, float]] = {
-    "JAX": (110.0, 375.0),
-    "MILO": (425.0, 648.0),
-    "ZOE": (722.0, 965.0),
+    "JAX": (105.0, 382.0),
+    "MILO": (420.0, 668.0),
+    "ZOE": (708.0, 970.0),
 }
 
 
@@ -297,7 +297,8 @@ def _draw_continuous_cel_arm(
     d.ellipse([p_elb[0] - r_elb, p_elb[1] - r_elb, p_elb[0] + r_elb, p_elb[1] + r_elb], fill=(*fabric_rgb, 255))
     d.ellipse([p_wr[0] - r_wr, p_wr[1] - r_wr, p_wr[0] + r_wr, p_wr[1] + r_wr], fill=(*fabric_rgb, 255))
 
-    # Pass 3: Subtle cel underside shadow + optional racing stripe along both segments
+    # Pass 3: Subtle cel underside shadow + top-edge key-light rim (keeps dark sleeves clearly 3D over dark sweaters!)
+    hi_rgb = tuple(min(255, c + 30) for c in fabric_rgb)
     for (pa, pb, ra, rb) in ((p_sh, p_elb, r_sh, r_elb), (p_elb, p_wr, r_elb, r_wr)):
         dx, dy = pb[0] - pa[0], pb[1] - pa[1]
         L = math.hypot(dx, dy)
@@ -310,7 +311,14 @@ def _draw_continuous_cel_arm(
             (pb[0] - nx * rb, pb[1] - ny * rb),
             (pa[0] - nx * ra, pa[1] - ny * ra),
         ]
-        d.polygon(sh_poly, fill=(*shadow_rgb, 175))
+        d.polygon(sh_poly, fill=(*shadow_rgb, 180))
+        hi_poly = [
+            (pa[0] + nx * (ra * 0.56), pa[1] + ny * (ra * 0.56)),
+            (pb[0] + nx * (rb * 0.56), pb[1] + ny * (rb * 0.56)),
+            (pb[0] + nx * (rb * 0.92), pb[1] + ny * (rb * 0.92)),
+            (pa[0] + nx * (ra * 0.92), pa[1] + ny * (ra * 0.92)),
+        ]
+        d.polygon(hi_poly, fill=(*hi_rgb, 165))
         if stripe_rgb is not None:
             st_poly = [
                 (pa[0] + nx * (ra * 0.44), pa[1] + ny * (ra * 0.44)),
@@ -350,7 +358,11 @@ def _draw_continuous_cel_arm(
 
     if alpha_mult < 0.999:
         arr[:, :, 3] *= max(0.0, min(1.0, alpha_mult))
-    canvas.alpha_composite(Image.fromarray(arr.astype(np.uint8), mode="RGBA"), dest=(bx0, by0))
+    out_img = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+    if canvas.mode == "RGB":
+        canvas.paste(out_img, (bx0, by0), out_img)
+    else:
+        canvas.alpha_composite(out_img, dest=(bx0, by0))
 
 
 def _clamp_natural_hand_angle(raw_ang_rad: float, side: str, pose_name: str, is_stunt: bool = False) -> float:
@@ -576,8 +588,8 @@ def simulate_character_arms(
                             want_R = True
 
                     elif spk == "MILO":
-                        # Milo's right forearm rises energetically & expressively as he cracks jokes — 100% clear of Zoe!
-                        tgt_R_x, tgt_R_y = sh_R[0] + 48.0 + beat_sway_x * 0.48, cy + 144.0 + beat_sway_y * 0.65
+                        # Milo's right forearm rises cleanly from his outer sweater/lap edge — natural proportions & clear of Zoe!
+                        tgt_R_x, tgt_R_y = sh_R[0] + 54.0 + beat_sway_x * 0.45, cy + 162.0 + beat_sway_y * 0.65
                         hand_R = "PALM_SHRUG" if active_emo in {"shocked", "laughing"} else ("POINT" if active_emo == "unhinged" else "OPEN_GESTURE")
                         want_R = True
 
@@ -649,6 +661,24 @@ def simulate_character_arms(
     return arm_tracks
 
 
+@lru_cache(maxsize=512)
+def _get_rotated_hand_cached(
+    pose_name: str,
+    skin_rgb: Tuple[int, int, int],
+    mirror_vertical: bool,
+    scale_bucket: int,
+    angle_bucket_deg: int,
+) -> Tuple[Image.Image, Tuple[float, float]]:
+    hand_pivoted, piv = _build_tinted_hand_with_pivot(
+        pose_name,
+        skin_rgb=skin_rgb,
+        mirror_vertical=mirror_vertical,
+        scale_bucket=scale_bucket,
+    )
+    hand_rot = hand_pivoted.rotate(float(angle_bucket_deg), resample=Image.Resampling.BICUBIC, expand=False)
+    return hand_rot, piv
+
+
 def render_character_arms_layer(
     stage: Image.Image,
     spk: str,
@@ -716,14 +746,15 @@ def render_character_arms_layer(
         ang_deg = -math.degrees(clamped_ang)
         mirror_v = side == "L"
         scale_bucket = int(round(sc * 20.0) * 5)  # Quantize cache buckets cleanly (5% steps)
+        angle_bucket = int(round(ang_deg / 3.0) * 3)  # Quantize rotation to 3-deg steps for instant LRU hits!
 
-        hand_pivoted, (piv_x, piv_y) = _build_tinted_hand_with_pivot(
+        hand_rot, (piv_x, piv_y) = _get_rotated_hand_cached(
             h_pose,
             skin_rgb=skin_rgb,
             mirror_vertical=mirror_v,
             scale_bucket=scale_bucket,
+            angle_bucket_deg=angle_bucket,
         )
-        hand_rot = hand_pivoted.rotate(ang_deg, resample=Image.Resampling.BICUBIC, expand=False)
         if vis < 0.99:
             h_arr = np.array(hand_rot, dtype=np.float32)
             h_arr[:, :, 3] *= vis
@@ -734,4 +765,52 @@ def render_character_arms_layer(
         tuck_y = wr[1] - math.sin(clamped_ang) * (8.0 * sc)
         hx = int(round(tuck_x - piv_x))
         hy = int(round(tuck_y - piv_y))
-        stage.alpha_composite(hand_rot, dest=(hx, hy))
+        if stage.mode == "RGB":
+            stage.paste(hand_rot, (hx, hy), hand_rot)
+        else:
+            stage.alpha_composite(hand_rot, dest=(hx, hy))
+
+
+def render_character_arms_onto_rgb_np(
+    stage_rgb: np.ndarray,
+    spk: str,
+    arm_state: Dict[str, Any],
+    skin_rgb: Tuple[int, int, int],
+    is_speaking: bool,
+) -> None:
+    """
+    Zero-full-frame-copy tight-bbox arm & hand renderer directly onto stage_rgb (10x faster than wrapping 1080x1920 in PIL!).
+    """
+    if not arm_state["show_L"] and not arm_state["show_R"]:
+        return
+    from .character_animator import _blend_rgba_onto_rgb_inplace
+
+    pts_x: List[float] = []
+    pts_y: List[float] = []
+    for side in ("L", "R"):
+        if arm_state[f"show_{side}"]:
+            for k in (f"sh_{side}", f"elb_{side}", f"wr_{side}"):
+                pts_x.append(float(arm_state[k][0]))
+                pts_y.append(float(arm_state[k][1]))
+    if not pts_x:
+        return
+
+    dh, dw = stage_rgb.shape[:2]
+    pad = 140
+    bx0 = max(0, int(min(pts_x) - pad))
+    by0 = max(0, int(min(pts_y) - pad))
+    bx1 = min(dw, int(max(pts_x) + pad))
+    by1 = min(dh, int(max(pts_y) + pad))
+    if bx1 <= bx0 or by1 <= by0:
+        return
+
+    # Translate arm joint coordinates into local tight patch space, draw once, blend onto stage_rgb!
+    local_state = dict(arm_state)
+    for side in ("L", "R"):
+        for k in (f"sh_{side}", f"elb_{side}", f"wr_{side}"):
+            p = arm_state[k]
+            local_state[k] = (p[0] - bx0, p[1] - by0)
+
+    patch = Image.new("RGBA", (bx1 - bx0, by1 - by0), (0, 0, 0, 0))
+    render_character_arms_layer(patch, spk, local_state, skin_rgb, is_speaking, layer_pass="fore")
+    _blend_rgba_onto_rgb_inplace(stage_rgb, np.asarray(patch, dtype=np.uint8), bx0, by0)

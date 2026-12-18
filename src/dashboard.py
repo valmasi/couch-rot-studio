@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -48,7 +49,7 @@ from .publish_gates import PUBLISH_ENGINE
 from .scheduler import create_scheduler
 from .sprite_prep import prepare_all_sprites
 from .tiktok_client import BlockedTikTokAccountError, TIKTOK
-from .tts_engine import KOKORO_MODEL_PATH
+from .tts_engine import KOKORO_MODEL_PATH, warmup_voice_models_async
 from .youtube_client import YOUTUBE
 
 app = FastAPI(title="COUCH ROT Studio — Autonomous Dark Comedy Shorts Factory")
@@ -141,6 +142,9 @@ def _startup() -> None:
     if str(auto_sched).lower() in {"1", "true", "yes", "on"} and not (_scheduler and _scheduler.running):
         _scheduler = create_scheduler()
         _scheduler.start()
+    # Pre-warm Kyutai Pocket-TTS (3 actors) + Faster-Whisper in background so live drops have 0.0s model cold-start!
+    if "unittest" not in sys.modules:
+        warmup_voice_models_async()
 
 
 @app.on_event("shutdown")
